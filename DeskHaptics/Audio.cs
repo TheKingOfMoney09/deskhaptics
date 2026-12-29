@@ -1,0 +1,122 @@
+using System.Runtime.InteropServices;
+using NAudio.CoreAudioApi;
+using NAudio.CoreAudioApi.Interfaces;
+using NAudio.Wave;
+
+namespace DeskHaptics;
+
+public record Endpoint(string Id, string Name)
+{
+    public override string ToString() => $"{Name}   ·   {Id}";
+}
+
+public sealed class Audio : IMMNotificationClient, IDisposable
+{
+    readonly MMDeviceEnumerator devices = new();
+    readonly Endpoint target;
+    readonly Endpoint? primary;
+    readonly CancellationTokenSource stop;
+    public string? Loss { get; private set; }
+
+    public static Endpoint[] List()
+    {
+        using var devices = new MMDeviceEnumerator();
+        var result = new List<Endpoint>();
+        foreach (var device in devices.EnumerateAudioEndPoints(DataFlow.Render, DeviceState.Active))
+        {
+            using (device) result.Add(new(device.ID, device.FriendlyName));
+        }
+        return result.ToArray();
+    }
+
+    public Audio(Endpoint target, Endpoint? primary, CancellationTokenSource stop)
+    {
+        if (target.Id == primary?.Id || string.IsNullOrWhiteSpace(target.Id))
+            throw new ArgumentException("Choose a separate haptic output.");
+        this.target = target;
+        this.primary = primary;
+        this.stop = stop;
+        devices.RegisterEndpointNotificationCallback(this);
+    }
+
+    public void Dispose()
+    {
+        devices.UnregisterEndpointNotificationCallback(this);
+        devices.Dispose();
+    }
+
+    public void OnDeviceStateChanged(string id, DeviceState state)
+    {
+        if (state != DeviceState.Active) OnDeviceRemoved(id);
+    }
+
+    public void OnDeviceRemoved(string id)
+    {
+        if (id != target.Id && id != primary?.Id) return;
+        Loss = "Selected device disconnected. Refresh and rearm.";
+        stop.Cancel();
+    }
+
+    public void OnDeviceAdded(string id) { }
+    public void OnDefaultDeviceChanged(DataFlow flow, Role role, string id) { }
+    public void OnPropertyValueChanged(string id, PropertyKey key) { }
+
+    MMDevice Open(Endpoint endpoint)
+    {
+        var device = devices.GetDevice(endpoint.Id);
+        if (device.ID == endpoint.Id && device.State == DeviceState.Active && device.DataFlow == DataFlow.Render)
+            return device;
+        device.Dispose();
+        throw new InvalidOperationException("Selected endpoint unavailable.");
+    }
+
+    public void Play(Trial trial, Action<string> format)
+    {
+        var token = stop.Token;
+        token.ThrowIfCancellationRequested();
+        using var device = Open(target);
+        using var source = primary == null ? null : Open(primary);
+        using var client = device.AudioClient;
+        var mix = client.MixFormat;
+        var wave = WaveFormat.CreateIeeeFloatWaveFormat(mix.SampleRate, mix.Channels);
+        var signal = new Signal(trial, wave.SampleRate, wave.Channels);
+        client.Initialize(AudioClientShareMode.Shared, AudioClientStreamFlags.None, 400000, 0, wave, Guid.Empty);
+        format($"{wave.SampleRate} Hz, {wave.Channels} ch, float32 shared");
+        int capacity = client.BufferSize;
+        if (capacity <= 0 || capacity > wave.SampleRate / 4)
+            throw new InvalidOperationException("Unexpected WASAPI buffer size.");
+        var samples = new float[capacity * wave.Channels];
+        var render = client.AudioRenderClient;
+        bool started = false;
+        try
+        {
+            while (true)
+            {
+                token.ThrowIfCancellationRequested();
+                if (device.State != DeviceState.Active || (source != null && source.State != DeviceState.Active))
+                    throw new InvalidOperationException("Audio device lost.");
+                int padding = client.CurrentPadding;
+                int frames = signal.Fill(samples.AsSpan(0, (capacity - padding) * wave.Channels));
+                if (frames == 0 && padding == 0) break;
+                if (frames > 0)
+                {
+                    var buffer = render.GetBuffer(frames);
+                    Marshal.Copy(samples, 0, buffer, frames * wave.Channels);
+                    render.ReleaseBuffer(frames, AudioClientBufferFlags.None);
+                }
+                if (!started)
+                {
+                    token.ThrowIfCancellationRequested();
+                    client.Start();
+                    started = true;
+                }
+                token.WaitHandle.WaitOne(5);
+            }
+        }
+        finally
+        {
+            if (started) client.Stop();
+            client.Reset();
+        }
+    }
+}

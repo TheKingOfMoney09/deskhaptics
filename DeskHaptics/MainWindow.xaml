@@ -1,0 +1,98 @@
+<Window x:Class="DeskHaptics.MainWindow" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" Title="DeskHaptics · Calibration"
+        Width="860" Height="820" MinWidth="720" MinHeight="540" WindowStartupLocation="CenterScreen"
+        Background="#F3F5F7" FontFamily="Segoe UI" Foreground="#162C3C" FontSize="14">
+    <Window.Resources>
+        <Style TargetType="Button">
+            <Setter Property="Padding" Value="14,8"/>
+            <Setter Property="Margin" Value="0,0,8,0"/>
+            <Setter Property="Background" Value="#E3EAF0"/>
+            <Setter Property="BorderThickness" Value="0"/>
+            <Setter Property="Cursor" Value="Hand"/>
+        </Style>
+        <Style TargetType="ComboBox">
+            <Setter Property="Padding" Value="8,6"/>
+            <Setter Property="Margin" Value="0,4,0,10"/>
+        </Style>
+        <Style TargetType="TextBox">
+            <Setter Property="Padding" Value="7"/>
+            <Setter Property="Margin" Value="0,4,0,10"/>
+        </Style>
+        <Style TargetType="TextBlock">
+            <Setter Property="TextWrapping" Value="Wrap"/>
+        </Style>
+    </Window.Resources>
+    <DockPanel>
+        <Border DockPanel.Dock="Top" Background="#122C3C" Padding="24,16">
+            <DockPanel>
+                <Button DockPanel.Dock="Right" x:Name="Emergency" Content="Stop now  ·  Esc" Click="Stop"
+                        Background="#B52C3B" Foreground="White" FontWeight="Bold" IsEnabled="False"/>
+                <StackPanel>
+                    <TextBlock Text="DeskHaptics" FontSize="24" FontWeight="SemiBold" Foreground="White"/>
+                    <TextBlock x:Name="Status" Foreground="#A1E6D6" Text="Disarmed"/>
+                </StackPanel>
+            </DockPanel>
+        </Border>
+        <Border DockPanel.Dock="Bottom" Background="White" Padding="24,15">
+            <StackPanel>
+                <TextBlock x:Name="Current" Margin="0,0,0,10" Text="Select the Bluetooth speaker to begin."/>
+                <WrapPanel>
+                    <Button x:Name="Arm" Content="Arm" Click="ToggleArm"/>
+                    <Button x:Name="Single" Content="Single test" Click="Test" IsEnabled="False"/>
+                    <Button x:Name="Start" Content="Start sequence" Click="Sequence" IsEnabled="False"
+                            Background="#006D62" Foreground="White"/>
+                    <Button x:Name="Pause" Content="Pause" Click="PauseRun" IsEnabled="False"/>
+                    <Button x:Name="Cancel" Content="Cancel" Click="Stop" IsEnabled="False"/>
+                    <Button x:Name="Export" Content="Export log" Click="ExportLog" IsEnabled="False"/>
+                </WrapPanel>
+            </StackPanel>
+        </Border>
+        <ScrollViewer VerticalScrollBarVisibility="Auto">
+            <StackPanel Margin="24,18">
+                <StackPanel x:Name="Setup">
+                    <DockPanel>
+                        <Button Content="Refresh" Click="Refresh" DockPanel.Dock="Right"/>
+                        <TextBlock Text="Playback devices" FontSize="18" FontWeight="SemiBold"/>
+                    </DockPanel>
+                    <TextBlock Text="Primary · wired headphones (optional)"/>
+                    <ComboBox x:Name="Primary"/>
+                    <TextBlock Text="Haptic output · select Sony SRS-XB12 Bluetooth"/>
+                    <ComboBox x:Name="Target"/>
+                    <TextBlock Text="Placement, phone orientation, sensor mode and fixed speaker volume"/>
+                    <TextBox x:Name="Notes"/>
+                    <CheckBox x:Name="Ready" Content="Bluetooth connected, headphones primary, phone and speaker stable, volume checked."/>
+                </StackPanel>
+                <TextBlock Margin="0,12,0,0" Foreground="#924322" Text="Clear loose objects. Stop for distortion, movement, heat or discomfort. dBFS measures digital peak only."/>
+                <Grid Margin="0,16,0,12">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition/>
+                        <ColumnDefinition Width="24"/>
+                        <ColumnDefinition/>
+                    </Grid.ColumnDefinitions>
+                    <StackPanel>
+                        <TextBlock Text="Frequency" FontWeight="SemiBold"/>
+                        <TextBlock x:Name="HzLabel" FontSize="23" Text="{Binding Value, ElementName=Hz, StringFormat={}{0:0} Hz}"/>
+                        <Slider x:Name="Hz" Minimum="60" Maximum="81" Value="65" IsSnapToTickEnabled="True"/>
+                    </StackPanel>
+                    <StackPanel Grid.Column="2">
+                        <TextBlock Text="Digital peak · max −30 dBFS" FontWeight="SemiBold"/>
+                        <TextBlock FontSize="23" Text="{Binding Value, ElementName=Db, StringFormat={}{0:0} dBFS}"/>
+                        <Slider x:Name="Db" Minimum="-60" Maximum="-30" Value="-36" IsSnapToTickEnabled="True"/>
+                    </StackPanel>
+                </Grid>
+                <StackPanel x:Name="Editor">
+                    <TextBlock Text="Sequence" FontSize="18" FontWeight="SemiBold"/>
+                    <ListBox x:Name="Queue" DisplayMemberPath="Label" Height="103" Margin="0,6,0,8"/>
+                    <WrapPanel>
+                        <Button Content="Add tone" Click="Add"/>
+                        <Button Content="Add silence" Click="AddBaseline"/>
+                        <Button Content="Remove" Click="Remove"/>
+                        <Button Content="Load sweep" Click="Sweep"/>
+                    </WrapPanel>
+                </StackPanel>
+                <TextBlock Margin="0,14,0,0" Text="Observation for the current or most recent trial"/>
+                <TextBox x:Name="Observation" TextChanged="Observe"/>
+            </StackPanel>
+        </ScrollViewer>
+    </DockPanel>
+</Window>
