@@ -1,0 +1,59 @@
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs" xmlns:ui="http://wixtoolset.org/schemas/v4/wxs/ui">
+  <Package Name="DeskHaptics" Manufacturer="TheKingOfMoney09" Version="$(var.Version)"
+           Scope="perUser" InstallerVersion="500" Language="1033"
+           UpgradeCode="8B67F1EC-78C1-48B7-AC42-D7252D6DF592">
+    <SummaryInformation Description="DeskHaptics for Windows x64" />
+    <MajorUpgrade DowngradeErrorMessage="A newer version of DeskHaptics is already installed." />
+    <MediaTemplate EmbedCab="yes" CompressionLevel="none"/>
+    <Icon Id="DeskIcon" SourceFile="$(var.Stage)\DeskHaptics.ico"/>
+    <Property Id="ARPPRODUCTICON" Value="DeskIcon"/>
+    <Property Id="ARPURLINFOABOUT" Value="https://github.com/TheKingOfMoney09/deskhaptics"/>
+
+    <StandardDirectory Id="LocalAppDataFolder">
+      <Directory Id="UserPrograms" Name="Programs">
+        <Directory Id="INSTALLFOLDER" Name="DeskHaptics">
+          <Component Id="AppFiles" Guid="420DB08F-C685-4CB1-A411-A95FB3F8315E">
+            <RegistryValue Root="HKCU" Key="Software\DeskHaptics\Installer" Name="Version"
+                           Type="string" Value="[ProductVersion]" KeyPath="yes"/>
+            <File Id="DeskExe" Source="$(var.Stage)\DeskHaptics.exe"/>
+            <File Id="Guide" Source="$(var.Stage)\README.md"/>
+            <File Id="Notices" Source="$(var.Stage)\ThirdPartyNotices.txt"/>
+            <RemoveFolder Id="RemoveAppDir" Directory="INSTALLFOLDER" On="uninstall"/>
+          </Component>
+          <Directory Id="DocsDir" Name="docs">
+            <Component Id="CalibrationGuide" Guid="4E90C424-D15B-4A64-89D0-FDB105271835">
+              <RegistryValue Root="HKCU" Key="Software\DeskHaptics\Installer" Name="Guide"
+                             Type="integer" Value="1" KeyPath="yes"/>
+              <File Id="CalibrationDoc" Source="$(var.Stage)\Calibration.md"/>
+              <RemoveFolder Id="RemoveDocs" Directory="DocsDir" On="uninstall"/>
+            </Component>
+          </Directory>
+        </Directory>
+      </Directory>
+    </StandardDirectory>
+    <StandardDirectory Id="ProgramMenuFolder">
+      <Component Id="MenuShortcut" Guid="BBE202C4-1B42-47E0-82DC-F03D67CE4C1E">
+        <RegistryValue Root="HKCU" Key="Software\DeskHaptics\Installer" Name="Menu"
+                       Type="integer" Value="1" KeyPath="yes"/>
+        <Shortcut Id="LaunchDeskHaptics" Name="DeskHaptics" Description="Audio and controller desk vibration"
+                  Target="[#DeskExe]" WorkingDirectory="INSTALLFOLDER" Icon="DeskIcon"/>
+      </Component>
+    </StandardDirectory>
+    <Feature Id="DeskHaptics" Title="DeskHaptics" Level="1">
+      <ComponentRef Id="AppFiles"/>
+      <ComponentRef Id="CalibrationGuide"/>
+      <ComponentRef Id="MenuShortcut"/>
+    </Feature>
+
+    <WixVariable Id="WixUIDialogBmp" Value="$(var.Stage)\Dialog.bmp"/>
+    <WixVariable Id="WixUIBannerBmp" Value="$(var.Stage)\Banner.bmp"/>
+    <ui:WixUI Id="WixUI_InstallDir" InstallDirectory="INSTALLFOLDER"/>
+    <UI>
+      <!-- Go straight to folder selection. Third-party notices ship beside the app. -->
+      <Publish Dialog="WelcomeDlg" Control="Next" Event="NewDialog" Value="InstallDirDlg"
+               Order="100" Condition="NOT Installed"/>
+      <Publish Dialog="InstallDirDlg" Control="Back" Event="NewDialog" Value="WelcomeDlg"
+               Order="100" Condition="NOT Installed"/>
+    </UI>
+  </Package>
+</Wix>
