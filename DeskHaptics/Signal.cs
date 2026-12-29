@@ -19,26 +19,41 @@ public record Trial(int Hz, int Db, bool Baseline = false)
 
 public sealed class Signal
 {
-    readonly Trial trial;
+    readonly Trial? trial;
     readonly int channels;
-    readonly double step;
+    readonly int rate;
+    readonly double peak;
+    double step;
     readonly int ramp;
     readonly int tone;
     double phase;
     int position;
     public int Frames { get; }
+    public int Position => position;
+    public const int CheckDb = -36;
+    static readonly int[] CheckFrequencies = [440, 81, 65];
 
-    public Signal(Trial trial, int rate, int channels)
+    public Signal(Trial? trial, int rate, int channels)
     {
-        trial.Validate();
+        trial?.Validate();
         if (rate is < 8000 or > 384000 || channels is < 1 or > 32)
             throw new ArgumentException("Unsupported output format.");
         this.trial = trial;
         this.channels = channels;
-        step = Math.Tau * trial.Hz / rate;
-        ramp = rate / 2;
-        tone = trial.Baseline ? 0 : 4 * rate;
-        Frames = (int)(trial.Duration * rate);
+        this.rate = rate;
+        peak = trial?.Peak ?? Math.Pow(10, CheckDb / 20.0);
+        step = Math.Tau * (trial?.Hz ?? CheckFrequencies[0]) / rate;
+        ramp = trial == null ? rate / 4 : rate / 2;
+        tone = trial == null ? 2 * rate : trial.Baseline ? 0 : 4 * rate;
+        Frames = trial == null ? CheckFrequencies.Length * 3 * rate : (int)(trial.Duration * rate);
+    }
+
+    public string Stage(int playedFrames)
+    {
+        int seconds = playedFrames / rate;
+        if (trial != null) return seconds < 4 || trial.Baseline ? trial.Label : "Silent rest";
+        if (seconds % 3 == 2 || seconds >= 9) return "Silent gap";
+        return $"{CheckFrequencies[seconds / 3]} Hz · {CheckDb} dBFS";
     }
 
     public int Fill(Span<float> samples)
@@ -47,11 +62,14 @@ public sealed class Signal
         for (int i = 0; i < count; i++, position++)
         {
             float value = 0;
-            if (position < tone)
+            int local = trial == null ? position % (3 * rate) : position;
+            if (trial == null && local == 0)
+                step = Math.Tau * CheckFrequencies[position / (3 * rate)] / rate;
+            if (local < tone)
             {
-                int edge = Math.Min(position, tone - 1 - position);
+                int edge = Math.Min(local, tone - 1 - local);
                 double gain = edge >= ramp ? 1 : 0.5 - 0.5 * Math.Cos(Math.PI * edge / ramp);
-                value = (float)(trial.Peak * gain * Math.Sin(phase));
+                value = (float)(peak * gain * Math.Sin(phase));
                 phase += step;
                 if (phase >= Math.Tau) phase -= Math.Tau;
             }

@@ -21,7 +21,22 @@ if (args.Contains("--window"))
 
 if (args.Contains("--devices"))
 {
-    foreach (var endpoint in Audio.List()) Console.WriteLine(endpoint.Name);
+    using var devices = new MMDeviceEnumerator();
+    foreach (var endpoint in Audio.List())
+    {
+        Console.WriteLine(endpoint.Name);
+        if (!endpoint.Name.Contains("SRS-XB12")) continue;
+        using var device = devices.GetDevice(endpoint.Id);
+        var volume = device.AudioEndpointVolume;
+        Console.WriteLine($"{endpoint.Name} · {volume.MasterVolumeLevelScalar:P0} · muted: {volume.Mute}");
+        var sessions = device.AudioSessionManager.Sessions;
+        for (int i = 0; i < sessions.Count; i++)
+        {
+            using var session = sessions[i];
+            if (!session.GetSessionIdentifier.Contains("DeskHaptics", StringComparison.OrdinalIgnoreCase)) continue;
+            Console.WriteLine($"DeskHaptics · {session.SimpleAudioVolume.Volume:P0} · muted: {session.SimpleAudioVolume.Mute}");
+        }
+    }
     return;
 }
 
@@ -61,6 +76,25 @@ foreach (var invalid in new[] { new Trial(59, -36), new Trial(82, -36), new Tria
     catch (ArgumentOutOfRangeException) { }
 }
 Console.WriteLine("Signal checks passed.");
+var check = new Signal(null, 48000, 2);
+var samples = new float[check.Frames * 2];
+Check(check.Fill(samples) == 9 * 48000, "Check duration");
+int[] frequencies = [440, 81, 65];
+for (int i = 0; i < frequencies.Length; i++)
+{
+    int start = i * 3 * 48000;
+    int crossings = 0;
+    for (int j = 0; j < 3 * 48000; j++)
+    {
+        int sample = (start + j) * 2;
+        Check(samples[sample] == samples[sample + 1], "Check stereo");
+        Check(Math.Abs(samples[sample]) <= 0.01585, "Check peak");
+        if (j >= 96000) Check(samples[sample] == 0, "Check gap");
+        if (j >= 24000 && j < 72000 && samples[sample] > 0 && samples[sample - 2] <= 0) crossings++;
+    }
+    Check(crossings == frequencies[i], "Check frequency");
+}
+Console.WriteLine("Sound check passed.");
 using var stop = new CancellationTokenSource();
 var target = new Endpoint("target", "Same label");
 var primary = new Endpoint("primary", "Same label");

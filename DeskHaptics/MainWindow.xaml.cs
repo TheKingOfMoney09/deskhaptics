@@ -62,7 +62,7 @@ public partial class MainWindow : Window
         Editor.IsEnabled = Hz.IsEnabled = Db.IsEnabled = !running;
         Arm.Content = armed ? "Disarm" : "Arm";
         Arm.IsEnabled = !running;
-        Single.IsEnabled = Start.IsEnabled = armed && !running;
+        RouteCheck.IsEnabled = Single.IsEnabled = Start.IsEnabled = armed && !running;
         Emergency.IsEnabled = armed || running;
         Pause.IsEnabled = Cancel.IsEnabled = running;
         Export.IsEnabled = !running && log != null;
@@ -114,6 +114,38 @@ public partial class MainWindow : Window
         Controls();
         Status.Text = stop == null ? "Disarmed" : "Stopping";
         Current.Text = message;
+    }
+
+    async void CheckSound(object sender, RoutedEventArgs e)
+    {
+        if (!armed || stop != null || Target.SelectedItem is not Endpoint target) return;
+        using var cancellation = new CancellationTokenSource();
+        stop = cancellation;
+        reason = "";
+        Controls();
+        Status.Text = "Checking sound";
+        var progress = new Progress<string>(stage =>
+        {
+            if (stop == cancellation && !cancellation.IsCancellationRequested)
+                Current.Text = $"{target.Name} · {stage}";
+        });
+        try
+        {
+            using var audio = new Audio(target, Primary.SelectedItem as Endpoint, cancellation);
+            await Task.Run(() => audio.Play(null, _ => { }, ((IProgress<string>)progress).Report));
+            cancellation.Token.ThrowIfCancellationRequested();
+            reason = "Check finished. Which tones did you hear on the speaker? 440 Hz, 81 Hz, 65 Hz.";
+        }
+        catch (Exception ex)
+        {
+            if (reason.Length == 0) reason = ex.Message;
+        }
+        finally
+        {
+            stop = null;
+            Halt(reason);
+            if (closing) Close();
+        }
     }
 
     void Test(object sender, RoutedEventArgs e) => Begin([Tone()]);

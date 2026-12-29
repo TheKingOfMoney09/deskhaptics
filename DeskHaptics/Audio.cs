@@ -70,7 +70,7 @@ public sealed class Audio : IMMNotificationClient, IDisposable
         throw new InvalidOperationException("Selected endpoint unavailable.");
     }
 
-    public void Play(Trial trial, Action<string> format)
+    public void Play(Trial? trial, Action<string> format, Action<string>? progress = null)
     {
         var token = stop.Token;
         token.ThrowIfCancellationRequested();
@@ -82,12 +82,17 @@ public sealed class Audio : IMMNotificationClient, IDisposable
         var signal = new Signal(trial, wave.SampleRate, wave.Channels);
         client.Initialize(AudioClientShareMode.Shared, AudioClientStreamFlags.None, 400000, 0, wave, Guid.Empty);
         format($"{wave.SampleRate} Hz, {wave.Channels} ch, float32 shared");
+        var volume = device.AudioEndpointVolume;
+        var session = device.AudioSessionManager.SimpleAudioVolume;
+        if (volume.Mute || volume.MasterVolumeLevelScalar == 0 || session.Mute || session.Volume == 0)
+            throw new InvalidOperationException("The selected output or DeskHaptics is muted in Windows Volume Mixer.");
         int capacity = client.BufferSize;
         if (capacity <= 0 || capacity > wave.SampleRate / 4)
             throw new InvalidOperationException("Unexpected WASAPI buffer size.");
         var samples = new float[capacity * wave.Channels];
         var render = client.AudioRenderClient;
         bool started = false;
+        string? previousStage = null;
         try
         {
             while (true)
@@ -96,6 +101,15 @@ public sealed class Audio : IMMNotificationClient, IDisposable
                 if (device.State != DeviceState.Active || (source != null && source.State != DeviceState.Active))
                     throw new InvalidOperationException("Audio device lost.");
                 int padding = client.CurrentPadding;
+                if (progress != null)
+                {
+                    string stage = signal.Stage(signal.Position - padding);
+                    if (stage != previousStage)
+                    {
+                        progress(stage);
+                        previousStage = stage;
+                    }
+                }
                 int frames = signal.Fill(samples.AsSpan(0, (capacity - padding) * wave.Channels));
                 if (frames == 0 && padding == 0) break;
                 if (frames > 0)

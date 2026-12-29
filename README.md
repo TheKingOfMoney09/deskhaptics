@@ -17,6 +17,8 @@ The checks generate samples in memory and simulate endpoint notifications. Add `
 
 ## First measurement
 
+If the low tone seems silent, arm the speaker and use **Check sound** before recording. This separate check plays three 2-second tones at −36 dBFS on a single stream, with one second of silence between them. The 440 Hz reference checks audibility and the 81 Hz and 65 Hz tones compare bass response at the same digital peak. The app disarms afterward. Keep the volume fixed. The check is excluded from calibration logs.
+
 1. Keep wired headphones as the normal output. Connect the Sony SRS-XB12 via Bluetooth. Stabilize the speaker and phone on the desk, away from edges. Clear loose objects. Use a moderate, fixed speaker volume. Note its setting, phone orientation, distance and contact materials.
 2. Select the headphones and the Sony by name and endpoint ID. Confirm the setup checkbox. In phyphox choose [Acceleration with g](https://phyphox.org/experiment/acceleration-with-g/) and start recording. Leave the phone untouched.
 3. Arm and start the initial sequence. It contains 10 seconds of silence, then 65 Hz at −36 dBFS peak with 0.5 s ramps, 3 s steady and 4 s rest. The −30 dBFS ceiling is a provisional digital limit. Physical sound and vibration depend on volume, placement and hardware.
