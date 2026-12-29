@@ -24,6 +24,17 @@ The checks generate samples in memory and simulate endpoint notifications. Add `
 5. Record observations and export the phone's timestamped x/y/z acceleration as CSV. Keep the matching JSON log from Export log or `%LOCALAPPDATA%\DeskHaptics\Runs`. Keep both private. Log timestamps describe software events and include setup and buffering delays.
 6. Only after checking the first test, use Load sweep at a confirmed level. It starts with a baseline and tests 60, 65, 70, 75, 81 and 65 Hz. Verify each setting with a supervised single test before a batch. Keep placement and volume fixed. Check sampling rate before interpreting spectra. Resolving 81 Hz requires more than 162 samples/s and sufficiently regular timing.
 
+## Analyze a recording
+
+Extract the raw acceleration CSV from the phyphox export. Use the time column in seconds or milliseconds and acceleration x/y/z in m/s². Supply the phone recording time in seconds at the first logged trial start. The example uses 2.5 seconds. Check alignment against the quiet and active intervals before interpreting results.
+
+```powershell
+dotnet run --project Analyze --no-build -- local-data/acceleration.csv local-data/run.json 2.5 > local-data/results.csv
+pwsh -NoProfile -File Checks/Analyze.ps1
+```
+
+The analyzer reports sample timing on stderr. It uses seconds 2–8 of the baseline and 1–3 of each tone, with independent axis mean removal. Output includes axis and combined RMS, combined peak and the latest baseline RMS. The tone columns estimate RMS at the commanded frequency using a Hann-weighted projection. They require a median rate above 162 Hz and all intervals within 20% of the median. Sensor filtering, clipping, timing offsets and Bluetooth lag still require review. The script tests synthetic data against the Debug build.
+
 ## Status
 
 Calibration prototype. Physical routing, disconnect behavior, Bluetooth latency, sensor sampling and desk response require local verification. Reactive playback and profile selection depend on validated measurements.

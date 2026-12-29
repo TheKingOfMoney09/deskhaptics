@@ -1,4 +1,5 @@
 <Solution>
+  <Project Path="Analyze/Analyze.csproj" />
   <Project Path="DeskHaptics/DeskHaptics.csproj" />
   <Project Path="Checks/Checks.csproj" />
 </Solution>
