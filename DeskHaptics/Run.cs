@@ -21,6 +21,8 @@ public sealed class Run(Endpoint target, Endpoint? primary, string notes)
         public int? WindowsVolume { get; set; }
         public int? AppVolume { get; set; }
         public string? Response { get; set; }
+        public double? PhoneStartSeconds { get; set; }
+        public Reading? Acceleration { get; set; }
         public string Observation { get; set; } = "";
         public DateTimeOffset StartUtc { get; } = DateTimeOffset.UtcNow;
         public long StartTicks { get; } = Stopwatch.GetTimestamp();

@@ -17,6 +17,9 @@ public partial class MainWindow : Window
     CancellationTokenSource? stop;
     Run? log;
     string reason = "";
+    Phyphox? phone;
+    CancellationTokenSource? connection;
+    readonly Dictionary<(string Device, int Volume, int Hz, int Db), Reading> measurements = [];
     int? volume;
     int? armedVolume;
     readonly DispatcherTimer volumeTimer = new() { Interval = TimeSpan.FromSeconds(1) };
@@ -43,6 +46,12 @@ public partial class MainWindow : Window
         volumeTimer.Tick += (_, _) => ReadVolume();
         volumeTimer.Start();
         Closed += (_, _) => volumeTimer.Stop();
+        Closed += (_, _) => connection?.Cancel();
+        if (Environment.GetCommandLineArgs() is [_, "--phone", var address])
+        {
+            Address.Text = address;
+            Loaded += (_, e) => TogglePhone(this, e);
+        }
         SystemEvents.PowerModeChanged += PowerChanged;
         Closed += (_, _) => SystemEvents.PowerModeChanged -= PowerChanged;
         PreviewKeyDown += (_, e) =>
@@ -82,6 +91,8 @@ public partial class MainWindow : Window
     {
         bool running = stop != null;
         Setup.IsEnabled = !armed && !running;
+        Connect.IsEnabled = !armed && !running;
+        Address.IsEnabled = Connect.IsEnabled && connection == null;
         Editor.IsEnabled = Hz.IsEnabled = Db.IsEnabled = !running;
         Arm.Content = armed ? "Disarm" : "Arm";
         Arm.IsEnabled = !running;
@@ -110,6 +121,11 @@ public partial class MainWindow : Window
             Current.Text = "Select a separate Sony output and confirm the physical setup.";
             return;
         }
+        if (connection != null && phone?.Ready != true)
+        {
+            Current.Text = "Wait for live phone samples before arming.";
+            return;
+        }
         ReadVolume();
         if (volume is null or > 90 or 0)
         {
@@ -120,6 +136,60 @@ public partial class MainWindow : Window
         armed = true;
         Controls();
         Current.Text = $"{target.Name} · Windows {volume}% · {Tone().Label}";
+    }
+
+    async void TogglePhone(object sender, RoutedEventArgs e)
+    {
+        if (connection != null)
+        {
+            connection.Cancel();
+            return;
+        }
+        using var cancel = new CancellationTokenSource();
+        connection = cancel;
+        Connect.Content = "Disconnect";
+        Controls();
+        PhoneStatus.Text = "Connecting to phyphox…";
+        try
+        {
+            using var client = new Phyphox(Address.Text);
+            phone = client;
+            while (!cancel.IsCancellationRequested)
+            {
+                await client.Poll(cancel.Token);
+                var reading = client.Live;
+                if (reading == null)
+                {
+                    if (armed) Halt("Phone data interrupted. Check phyphox and rearm.");
+                    LiveMeter.Text = "";
+                    PhoneStatus.Text = client.Measuring ?
+                        "Waiting for fresh samples. If paused or reset, reconnect." :
+                        "Connected. Press ▶ in phyphox to start recording.";
+                }
+                else
+                {
+                    PhoneStatus.Text = reading.TimingOk ? "Connected · live acceleration" :
+                        "Connected · low or irregular sampling. Treat RMS as provisional.";
+                    LiveMeter.Text = $"Desk · {reading.Rms:F4} m/s² RMS   ·   {reading.Peak:F4} m/s² peak   ·   {reading.Rate:F0} samples/s";
+                }
+                await Task.Delay(100, cancel.Token);
+            }
+        }
+        catch (Exception ex)
+        {
+            PhoneStatus.Text = cancel.IsCancellationRequested ? "Disconnected." :
+                ex is OperationCanceledException ? "Phone timed out. Check Wi-Fi and remote access." :
+                ex is KeyNotFoundException ? "Open Acceleration with g in phyphox and reconnect." : ex.Message;
+        }
+        finally
+        {
+            if (armed) Halt("Phone disconnected. Reconnect and rearm.");
+            LiveMeter.Text = "";
+            phone = null;
+            connection = null;
+            Connect.Content = "Connect";
+            Controls();
+        }
     }
 
     void ReadVolume()
@@ -173,17 +243,18 @@ public partial class MainWindow : Window
             {
                 responses.TryGetValue((device, row, hz, (int)Db.Value), out var entries);
                 var response = entries?.LastOrDefault()?.Response;
+                measurements.TryGetValue((device, row, hz, (int)Db.Value), out var reading);
                 bool unsafePoint = entries?.Any(x => x.Response == "Movement / distortion") == true;
-                string text = unsafePoint ? "Stop" : response ?? "·";
+                string text = unsafePoint ? "Stop" : reading != null ? $"{(reading.TimingOk ? "" : "~")}{reading.Rms:F3}" : response ?? "·";
                 if (entries?.Count > 1) text += $" ×{entries.Count}";
                 var cell = new Button
                 {
                     Content = text, Margin = new Thickness(2), Padding = new Thickness(2, 5, 2, 5),
                     IsEnabled = active && !unsafePoint && stop == null,
-                    Background = unsafePoint ? Brushes.LightPink : response != null ? Brushes.PaleTurquoise :
+                    Background = unsafePoint ? Brushes.LightPink : reading != null || response != null ? Brushes.PaleTurquoise :
                         active ? Brushes.LightBlue : Brushes.White,
                     BorderThickness = new Thickness(active && Hz.Value == hz ? 2 : 0),
-                    BorderBrush = Brushes.Teal, ToolTip = $"{row}% · {hz} Hz · {Db.Value} dBFS"
+                    BorderBrush = Brushes.Teal, ToolTip = $"{row}% · {hz} Hz · {Db.Value} dBFS · {response} · {reading?.Rms:F4} m/s²"
                 };
                 cell.Click += (_, _) => Hz.Value = hz;
                 GridCells.Children.Add(cell);
@@ -341,10 +412,22 @@ public partial class MainWindow : Window
                 log.Save();
                 try
                 {
+                    long started = 0;
                     await Task.Run(() => audio.Play(trial, format => entry.Format = format,
                         levels: (windows, app) => { entry.WindowsVolume = windows; entry.AppVolume = app; },
-                        expectedVolume: armedVolume));
+                        expectedVolume: armedVolume, startedAt: tick => started = tick));
                     cancellation.Token.ThrowIfCancellationRequested();
+                    if (phone != null)
+                    {
+                        entry.PhoneStartSeconds = phone.TimeAt(started);
+                        if (entry.PhoneStartSeconds is double time)
+                            entry.Acceleration = phone.TrialReading(trial, time);
+                        if (entry.Acceleration == null)
+                            throw new InvalidOperationException("Incomplete phone data. Check phyphox and repeat the trial.");
+                        if (!trial.Baseline)
+                            measurements[(target.Id, armedVolume!.Value, trial.Hz, trial.Db)] = entry.Acceleration;
+                        DrawMap();
+                    }
                     entry.Status = "Completed";
                     index++;
                 }
@@ -361,6 +444,8 @@ public partial class MainWindow : Window
                 }
             }
             reason = trials[0].Preview ? "Single test finished. Rate the desk response below." : "Completed";
+            if (log.Entries.Last().Acceleration is { } result)
+                reason += $" · {result.Rms:F4} m/s² RMS · {result.Rate:F0} samples/s";
         }
         catch (Exception ex)
         {

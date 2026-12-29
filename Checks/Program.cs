@@ -1,5 +1,19 @@
 using DeskHaptics;
 using NAudio.CoreAudioApi;
+using System.Text.Json;
+using System.Diagnostics;
+
+if (args is ["--phone", var address])
+{
+    using var phone = new Phyphox(address);
+    for (int i = 0; i < 15; i++)
+    {
+        await phone.Poll(CancellationToken.None);
+        await Task.Delay(100);
+    }
+    Console.WriteLine(phone.Ready ? phone.Live : phone.Measuring ? "Waiting for samples" : "Press play in phyphox");
+    return;
+}
 
 if (args.Contains("--window"))
 {
@@ -121,3 +135,30 @@ try
 }
 catch (OperationCanceledException) { }
 Console.WriteLine("Endpoint checks passed.");
+using var sensor = new Phyphox("192.168.1.20:8080");
+var initial = JsonSerializer.SerializeToElement(new
+{
+    status = new { session = "test", measuring = true },
+    buffer = new { acc_time = new { buffer = new[] { 0.0 } } }
+});
+sensor.Accept(initial, Stopwatch.GetTimestamp());
+var times = Enumerable.Range(1, 1000).Select(i => i / 250.0).ToArray();
+var data = JsonSerializer.SerializeToElement(new
+{
+    status = new { session = "test", measuring = true },
+    buffer = new
+    {
+        acc_time = new { buffer = times },
+        accX = new { buffer = times.Select(t => 0.2 * Math.Sin(Math.Tau * 65 * t)) },
+        accY = new { buffer = times.Select(t => 0.0) },
+        accZ = new { buffer = times.Select(t => 9.81) }
+    }
+});
+sensor.Accept(data, Stopwatch.GetTimestamp());
+Check(sensor.Ready && sensor.Live?.TimingOk == true, "Live phone stream");
+var result = sensor.TrialReading(new Trial(65, -18), 0);
+Check(result != null && Math.Abs(result.Rms - 0.2 / Math.Sqrt(2)) < 0.00001, "Phone RMS and gravity removal");
+Check(sensor.TrialReading(new Trial(65, -18), 3) == null, "Incomplete phone data");
+sensor.Accept(JsonSerializer.SerializeToElement(new { status = new { session = "test", measuring = false } }), Stopwatch.GetTimestamp());
+Check(!sensor.Ready && sensor.Live == null, "Phone paused");
+Console.WriteLine("Phone checks passed.");

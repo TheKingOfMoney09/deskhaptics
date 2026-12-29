@@ -15,6 +15,12 @@ dotnet run --project DeskHaptics --no-build
 
 The checks generate samples in memory and simulate endpoint notifications. Add `-- --devices` to the Checks command to enumerate active outputs or `-- --window` to open and close the GUI without playback.
 
+## Live phone connection
+
+Connect both devices to the same trusted Wi-Fi network. In phyphox open **Acceleration with g**, select **⋮ → Allow remote access**, and press Play. Enter the phone's Wi-Fi IPv4 address and port in DeskHaptics and click Connect. Keep the experiment in the foreground. Disconnect and disable remote access when finished. The app reads the [phyphox remote interface](https://phyphox.org/docs/remote-interface/) without controlling recording or sending data to a cloud service.
+
+The meter uses the last 0.75 seconds of phone data and removes the mean of each axis before calculating combined RMS and peak in m/s². It reports the median timestamp-based sample rate. The response grid shows the latest measured RMS for the current endpoint, Windows volume, frequency and digital peak. A tilde marks slow or irregular sampling. Measurements are saved in the trial JSON, with no CSV transfer required. For each trial, alignment estimates phone time at WASAPI start using the most recent request midpoint. Bluetooth lag and Wi-Fi jitter can shift the window. Single tests use seconds 0.7–1.3, full tones 1–3 and baselines 2–8. Prefer full tones for comparisons. The app stops if the phone stream drops during a connected trial.
+
 ## First measurement
 
 If the low tone seems silent, arm the speaker and use **Check sound** before recording. This separate check plays three 2-second tones at −36 dBFS on a single stream, with one second of silence between them. The 440 Hz reference checks audibility and the 81 Hz and 65 Hz tones compare bass response at the same digital peak. The app disarms afterward. Keep the volume fixed. The check is excluded from calibration logs.

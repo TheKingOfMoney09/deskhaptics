@@ -35,6 +35,7 @@
         </Border>
         <Border DockPanel.Dock="Bottom" Background="White" Padding="24,15">
             <StackPanel>
+                <TextBlock x:Name="LiveMeter" Foreground="#006D62" FontWeight="SemiBold" Margin="0,0,0,6"/>
                 <TextBlock x:Name="Current" Margin="0,0,0,10" Text="Select the Bluetooth speaker to begin."/>
                 <WrapPanel>
                     <Button x:Name="Arm" Content="Arm" Click="ToggleArm"/>
@@ -50,6 +51,17 @@
         </Border>
         <ScrollViewer VerticalScrollBarVisibility="Auto">
             <StackPanel Margin="24,18">
+                <Border Background="White" Padding="14" Margin="0,0,0,14">
+                    <StackPanel>
+                        <TextBlock FontWeight="SemiBold" FontSize="17" Text="Phone · phyphox"/>
+                        <TextBlock Text="On the same Wi-Fi, open Acceleration with g → ⋮ → Allow remote access. Press ▶ on the phone."/>
+                        <DockPanel Margin="0,8,0,6">
+                            <Button DockPanel.Dock="Right" x:Name="Connect" Content="Connect" Click="TogglePhone"/>
+                            <TextBox x:Name="Address" Margin="0,0,8,0" ToolTip="Enter the address shown on your phone" />
+                        </DockPanel>
+                        <TextBlock x:Name="PhoneStatus" Text="Enter the phone address including port, for example 192.168.1.20:8080."/>
+                    </StackPanel>
+                </Border>
                 <StackPanel x:Name="Setup">
                     <DockPanel>
                         <Button Content="Refresh" Click="Refresh" DockPanel.Dock="Right"/>
@@ -88,7 +100,7 @@
                 </DockPanel>
                 <StackPanel x:Name="Map">
                     <TextBlock Text="Desk response · Windows volume by frequency" FontWeight="SemiBold" FontSize="17"/>
-                    <TextBlock Margin="0,4,0,8" Text="Set the Sony volume in Windows. Select a frequency in the highlighted row, arm and run a single test. Keep the digital peak fixed."/>
+                    <TextBlock Margin="0,4,0,8" Text="Select a frequency in the highlighted row, arm and run a single test. Numbers show the latest phone RMS in m/s². Keep the digital peak fixed."/>
                     <UniformGrid x:Name="GridCells" Columns="9"/>
                     <TextBlock x:Name="RatingLabel" Text="Rate the last single test" Margin="0,10,0,5"/>
                     <WrapPanel x:Name="Ratings" IsEnabled="False">

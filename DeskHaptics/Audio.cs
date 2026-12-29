@@ -81,7 +81,7 @@ public sealed class Audio : IMMNotificationClient, IDisposable
     static int Percent(float scalar) => (int)Math.Round(scalar * 100);
 
     public void Play(Trial? trial, Action<string> format, Action<string>? progress = null,
-        Action<int, int>? levels = null, int? expectedVolume = null)
+        Action<int, int>? levels = null, int? expectedVolume = null, Action<long>? startedAt = null)
     {
         var token = stop.Token;
         token.ThrowIfCancellationRequested();
@@ -148,6 +148,7 @@ public sealed class Audio : IMMNotificationClient, IDisposable
                     token.ThrowIfCancellationRequested();
                     client.Start();
                     started = true;
+                    startedAt?.Invoke(System.Diagnostics.Stopwatch.GetTimestamp());
                 }
                 token.WaitHandle.WaitOne(5);
             }
