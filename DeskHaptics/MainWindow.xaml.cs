@@ -41,8 +41,10 @@ public partial class MainWindow : Window
         Db.ValueChanged += (_, _) => UpdateTone();
         UpdateTone();
         Refresh(this, new RoutedEventArgs());
+        Primary.SelectionChanged += (_, _) => Ready.IsChecked = false;
         Target.SelectionChanged += (_, _) =>
         {
+            Ready.IsChecked = false;
             volume = null;
             ReadVolume();
             DrawMap();
@@ -80,15 +82,30 @@ public partial class MainWindow : Window
         Dispatcher.BeginInvoke(() => Halt("Power state changed"));
     }
 
+    public Endpoint? ChosenOutput => Target.SelectedItem as Endpoint;
+
+    public void SelectDevices(Endpoint? output, Endpoint? source)
+    {
+        var devices = Target.Items.Cast<Endpoint>().ToArray();
+        Target.SelectedItem = devices.FirstOrDefault(d => d.Id == output?.Id);
+        Primary.SelectedItem = devices.FirstOrDefault(d => d.Id == source?.Id);
+        Ready.IsChecked = false;
+        if (ChosenOutput is { } selected) Current.Text = $"Haptic output · {selected.Name}";
+    }
+
     void Refresh(object sender, RoutedEventArgs e)
     {
+        var output = ChosenOutput;
+        var source = Primary.SelectedItem as Endpoint;
         Ready.IsChecked = false;
         Target.ItemsSource = Primary.ItemsSource = null;
         try
         {
             var devices = Audio.List();
             Target.ItemsSource = Primary.ItemsSource = devices;
-            Current.Text = $"{devices.Length} active playback devices. Choose the Sony by name and ID.";
+            Current.Text = $"{devices.Length} active playback devices. Select a dedicated haptic output.";
+            string? system = Audio.DefaultOutput();
+            SelectDevices(output, source ?? devices.FirstOrDefault(d => d.Id == system));
         }
         catch (Exception ex) { Current.Text = ex.Message; }
     }
@@ -126,11 +143,20 @@ public partial class MainWindow : Window
             Halt("Disarmed");
             return;
         }
-        if (Target.SelectedItem is not Endpoint target || target == Primary.SelectedItem as Endpoint || Ready.IsChecked != true)
+        if (Target.SelectedItem is not Endpoint target || target.Id == (Primary.SelectedItem as Endpoint)?.Id || Ready.IsChecked != true)
         {
-            Current.Text = "Select a separate Sony output and confirm the physical setup.";
+            Current.Text = "Select a separate haptic output and confirm the physical setup.";
             return;
         }
+        try
+        {
+            if (Audio.IsSystemOutput(target))
+            {
+                Current.Text = "Choose a haptic device separate from Windows playback and communications.";
+                return;
+            }
+        }
+        catch (Exception ex) { Current.Text = ex.Message; return; }
         if (connection != null && phone?.Ready != true)
         {
             Current.Text = "Wait for live phone samples before arming.";
@@ -139,7 +165,7 @@ public partial class MainWindow : Window
         ReadVolume();
         if (volume is null or > 90 or 0)
         {
-            Current.Text = "Set the Sony volume in Windows to 1–90% before arming. Start around 60%.";
+            Current.Text = "Set the haptic output to 1–90% in Windows before arming. Start low.";
             return;
         }
         armedVolume = volume;
@@ -261,7 +287,7 @@ public partial class MainWindow : Window
     {
         VolumeLabel.Text = volume switch
         {
-            null => "Choose the Sony to read its Windows volume.",
+            null => "Choose a haptic device to read its Windows volume.",
             > 90 when !scanning => $"Windows {volume}% · Lower to 90% or less before arming.",
             _ => $"Windows {volume}% · digital peak {Db.Value:0} dBFS"
         };
@@ -466,12 +492,7 @@ public partial class MainWindow : Window
     {
         if (!armed || phone?.Live is not { TimingOk: true } || Target.SelectedItem is not Endpoint target)
         {
-            Current.Text = "Connect phyphox with steady sampling above 200 samples/s and arm the Sony.";
-            return;
-        }
-        if (!target.Name.Contains("SRS-XB12", StringComparison.OrdinalIgnoreCase))
-        {
-            Current.Text = "Choose the Sony SRS-XB12 before changing volume automatically.";
+            Current.Text = "Connect phyphox with steady sampling above 200 samples/s and arm the haptic output.";
             return;
         }
         if (Db.Value > Trial.DefaultDb)
@@ -512,7 +533,8 @@ public partial class MainWindow : Window
         });
         try
         {
-            using var audio = new Audio(target, Primary.SelectedItem as Endpoint, cancellation);
+            using var audio = new Audio(target, Primary.SelectedItem as Endpoint, cancellation) { DedicatedOnly = true };
+            if (Audio.IsSystemOutput(target)) throw new InvalidOperationException("Choose a dedicated haptic output.");
             await Task.Run(() => audio.Play(null, _ => { }, ((IProgress<string>)progress).Report, expectedVolume: armedVolume));
             cancellation.Token.ThrowIfCancellationRequested();
             reason = "Check finished. Which tones did you hear on the speaker? 440 Hz, 81 Hz, 65 Hz.";
@@ -578,7 +600,8 @@ public partial class MainWindow : Window
         Reading? baseline = null;
         try
         {
-            using var audio = new Audio(target, primary, cancellation);
+            using var audio = new Audio(target, primary, cancellation) { DedicatedOnly = true };
+            if (Audio.IsSystemOutput(target)) throw new InvalidOperationException("Choose a dedicated haptic output.");
             using var volumeControl = automatic ? new Audio.SweepVolume(audio, armedVolume!.Value) : null;
             int retries = 0;
             for (int position = 0; position < trials.Length; position++)

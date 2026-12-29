@@ -68,6 +68,13 @@
             <Setter Property="Background" Value="White"/>
             <Setter Property="Margin" Value="0,6,0,0"/>
         </Style>
+        <DataTemplate x:Key="DeviceItem">
+            <StackPanel ToolTip="{Binding Id}">
+                <TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis"/>
+                <TextBlock Text="{Binding Id}" FontSize="11" Foreground="#536777"
+                           Visibility="{Binding RelativeSource={RelativeSource AncestorType=ComboBoxItem}, Path=Visibility, FallbackValue=Collapsed}"/>
+            </StackPanel>
+        </DataTemplate>
         <Style TargetType="Slider">
             <Setter Property="Margin" Value="0,7,0,0"/>
             <Setter Property="IsSnapToTickEnabled" Value="True"/>
@@ -135,22 +142,28 @@
                 <Border Background="White" CornerRadius="12" Padding="20,15" Margin="0,14,0,0" x:Name="Routing">
                     <StackPanel>
                         <Grid>
-                            <Grid.ColumnDefinitions><ColumnDefinition Width="1.3*"/><ColumnDefinition Width="32"/><ColumnDefinition Width="*"/><ColumnDefinition Width="135"/></Grid.ColumnDefinitions>
+                            <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="32"/><ColumnDefinition/><ColumnDefinition Width="152"/></Grid.ColumnDefinitions>
                             <StackPanel x:Name="SourceGroup">
                                 <TextBlock Text="Game audio" Style="{StaticResource Label}"/>
-                                <ComboBox x:Name="Source" DisplayMemberPath="Name" SelectionChanged="RouteChanged" AutomationProperties.Name="Game audio output"/>
+                                <ComboBox x:Name="Source" ItemTemplate="{StaticResource DeviceItem}" TextSearch.TextPath="Name" SelectionChanged="RouteChanged" AutomationProperties.Name="Game audio output"/>
                             </StackPanel>
                             <StackPanel x:Name="PadGroup" Visibility="Collapsed">
                                 <TextBlock Text="Game input" Style="{StaticResource Label}"/>
                                 <TextBlock Text="Virtual Xbox 360 controller" Margin="0,11,0,6" FontSize="15"/>
                             </StackPanel>
                             <TextBlock Grid.Column="1" Text="→" Foreground="#657E89" HorizontalAlignment="Center" FontSize="19" Margin="0,23,0,0"/>
-                            <StackPanel Grid.Column="2">
+                            <StackPanel Grid.Column="2" Margin="0,0,14,0">
                                 <TextBlock Text="Haptic output" Style="{StaticResource Label}"/>
-                                <TextBlock x:Name="OutputName" Margin="0,11,8,6" TextTrimming="CharacterEllipsis" FontSize="15"/>
+                                <Grid>
+                                    <ComboBox x:Name="OutputChoice" ItemTemplate="{StaticResource DeviceItem}" TextSearch.TextPath="Name"
+                                              SelectionChanged="OutputChanged" AutomationProperties.Name="Haptic output"/>
+                                    <TextBlock x:Name="OutputPrompt" Text="Choose a device…" Foreground="#536777"
+                                               Margin="11,6,24,0" IsHitTestVisible="False"/>
+                                </Grid>
                             </StackPanel>
                             <StackPanel Grid.Column="3">
-                                <TextBlock Text="Sony volume" Style="{StaticResource Label}"/>
+                                <TextBlock Text="Output volume" Style="{StaticResource Label}"/>
+                                <TextBlock x:Name="FixedVolume" Text="Keep Windows level" Foreground="#536777" Margin="0,14,0,0"/>
                                 <ComboBox x:Name="RowChoice" SelectionChanged="RouteChanged" AutomationProperties.Name="Calibrated Windows volume">
                                     <ComboBox.ItemTemplate>
                                         <DataTemplate><TextBlock Text="{Binding Volume, StringFormat={}{0}%}"/></DataTemplate>
@@ -170,11 +183,11 @@
                     <StackPanel>
                         <DockPanel>
                             <TextBlock x:Name="ProfileInfo" DockPanel.Dock="Right" Foreground="#B6CED5" FontSize="13"/>
-                            <TextBlock Text="Desk response" Foreground="White" FontSize="17" FontWeight="SemiBold"/>
+                            <TextBlock x:Name="ProfileTitle" Text="Desk response" Foreground="White" FontSize="17" FontWeight="SemiBold"/>
                         </DockPanel>
                         <Grid Margin="0,9,0,0">
                             <Grid.ColumnDefinitions><ColumnDefinition Width="1.8*"/><ColumnDefinition Width="25"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
-                            <StackPanel>
+                            <StackPanel x:Name="CurvePanel">
                                 <Canvas x:Name="Plot" Height="88" ClipToBounds="True" SizeChanged="PlotResized" Background="Transparent"/>
                                 <DockPanel Margin="0,4,0,0">
                                     <TextBlock Text="50 Hz" Foreground="#A8C4D0" FontSize="12" DockPanel.Dock="Left"/>
@@ -182,9 +195,13 @@
                                     <TextBlock Text="75 Hz" HorizontalAlignment="Center" Foreground="#A8C4D0" FontSize="12"/>
                                 </DockPanel>
                             </StackPanel>
+                            <StackPanel x:Name="BasicPanel" Visibility="Collapsed" Height="108">
+                                <TextBlock x:Name="BasicTitle" Margin="0,14,0,7" Foreground="#71E6C7" FontWeight="SemiBold" FontSize="20"/>
+                                <TextBlock x:Name="BasicHelp" Foreground="#DEEDF1" TextWrapping="Wrap" FontSize="13"/>
+                            </StackPanel>
                             <StackPanel Grid.Column="2" VerticalAlignment="Center">
                                 <TextBlock x:Name="PeakLabel" Text="No profile" Foreground="#71E6C7" FontSize="23" FontWeight="SemiBold"/>
-                                <TextBlock x:Name="PeakReading" Foreground="#DEEDF1" Margin="0,2,0,9" FontSize="13"/>
+                                <TextBlock x:Name="PeakReading" Foreground="#DEEDF1" Margin="0,2,0,9" FontSize="13" TextWrapping="Wrap"/>
                                 <TextBlock x:Name="TuningLabel" TextWrapping="Wrap" Foreground="#ABC8D2" FontSize="13"/>
                             </StackPanel>
                         </Grid>
@@ -202,7 +219,7 @@
                                 <DockPanel><TextBlock Text="Bass gain" Style="{StaticResource Label}"/><TextBlock Text="{Binding Value, ElementName=Boost, StringFormat=+{0:0} dB}" HorizontalAlignment="Right"/></DockPanel>
                                 <Slider x:Name="Boost" Maximum="30" Value="15" ValueChanged="SettingsChanged" AutomationProperties.Name="Bass gain"/>
                             </StackPanel>
-                            <StackPanel Grid.Column="4" x:Name="AssistGroup" ToolTip="0% sends only the filtered bass. 100% uses its intensity to drive the measured resonance.">
+                            <StackPanel Grid.Column="4" x:Name="AssistGroup" ToolTip="0% sends only the filtered bass. 100% drives the selected resonance tone.">
                                 <DockPanel><TextBlock Text="Resonance mix" Style="{StaticResource Label}"/><TextBlock Text="{Binding Value, ElementName=Assist, StringFormat={}{0:0}%}" HorizontalAlignment="Right"/></DockPanel>
                                 <Slider x:Name="Assist" Maximum="100" Value="45" ValueChanged="SettingsChanged" AutomationProperties.Name="Resonance mix"/>
                             </StackPanel>

@@ -68,13 +68,13 @@
                         <Button Content="Refresh" Click="Refresh" DockPanel.Dock="Right"/>
                         <TextBlock Text="Playback devices" FontSize="18" FontWeight="SemiBold"/>
                     </DockPanel>
-                    <TextBlock Text="Primary · wired headphones (optional)"/>
+                    <TextBlock Text="Game audio · your normal playback device"/>
                     <ComboBox x:Name="Primary"/>
-                    <TextBlock Text="Haptic output · select Sony SRS-XB12 Bluetooth"/>
+                    <TextBlock Text="Haptic output · dedicated speaker or shaker"/>
                     <ComboBox x:Name="Target"/>
                     <TextBlock Text="Placement, phone orientation, sensor mode and fixed speaker volume"/>
                     <TextBox x:Name="Notes"/>
-                    <CheckBox x:Name="Ready" Content="Bluetooth connected, headphones primary, phone and speaker stable, volume checked."/>
+                    <CheckBox x:Name="Ready" Content="Separate haptic device selected, volume checked, speaker and phone secured."/>
                 </StackPanel>
                 <TextBlock Margin="0,12,0,0" Foreground="#924322" Text="Clear loose objects. Stop for distortion, movement, heat or discomfort. dBFS measures digital peak only."/>
                 <TextBlock Margin="0,8,0,0" Text="Check sound plays 440, 81 and 65 Hz at −36 dBFS. The map uses the digital peak below."/>

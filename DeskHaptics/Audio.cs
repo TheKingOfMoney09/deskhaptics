@@ -65,7 +65,7 @@ public sealed class Audio : IMMNotificationClient, IDisposable
     public void OnDefaultDeviceChanged(DataFlow flow, Role role, string id)
     {
         if (!DedicatedOnly || flow != DataFlow.Render || id != target.Id) return;
-        Loss = "The Sony became a Windows default output. Choose your headphones and restart.";
+        Loss = "The haptic device became a Windows default. Check routing and restart.";
         try { stop.Cancel(); }
         catch (ObjectDisposedException) { }
     }
@@ -120,7 +120,7 @@ public sealed class Audio : IMMNotificationClient, IDisposable
             original = device.AudioEndpointVolume.MasterVolumeLevelScalar;
             current = Percent(original);
             if (current != expected || device.AudioEndpointVolume.Mute)
-                throw new InvalidOperationException("Check the Sony volume and rearm.");
+                throw new InvalidOperationException("Check the haptic output volume and rearm.");
         }
 
         public int Set(int percent, CancellationToken token)
@@ -131,10 +131,10 @@ public sealed class Audio : IMMNotificationClient, IDisposable
             using var devices = new MMDeviceEnumerator();
             using var device = Open(devices, target);
             var volume = device.AudioEndpointVolume;
-            if (volume.Mute) throw new InvalidOperationException("Sony is muted.");
+            if (volume.Mute) throw new InvalidOperationException("The haptic output is muted.");
             int before = Percent(volume.MasterVolumeLevelScalar);
             if (!MatchesSweepVolume(current, before))
-                throw new InvalidOperationException($"Before {percent}% row, Sony reported {before}% instead of {current}%.");
+                throw new InvalidOperationException($"Before {percent}% row, the output reported {before}% instead of {current}%.");
             if (before == percent)
             {
                 current = before;
@@ -153,7 +153,7 @@ public sealed class Audio : IMMNotificationClient, IDisposable
                 if (measured == percent) return measured;
             }
             if (!MatchesSweepVolume(percent, measured))
-                throw new InvalidOperationException($"Requested {percent}% but Sony reported {measured}% after settling.");
+                throw new InvalidOperationException($"Requested {percent}% but the output reported {measured}% after settling.");
             return measured;
         }
 
@@ -193,7 +193,7 @@ public sealed class Audio : IMMNotificationClient, IDisposable
         levels?.Invoke(windows, app);
         if (expectedVolume != null && (trial?.SweepVolume != null
             ? !MatchesSweepVolume(expectedVolume.Value, windows) : windows != expectedVolume))
-            throw new InvalidOperationException($"Expected {expectedVolume}% but Sony reported {windows}% at trial start.");
+            throw new InvalidOperationException($"Expected {expectedVolume}% but the output reported {windows}% at trial start.");
         if (volume.Mute || volume.MasterVolumeLevelScalar == 0 || session.Mute || session.Volume == 0)
             throw new InvalidOperationException("The selected output or DeskHaptics is muted in Windows Volume Mixer.");
         int capacity = client.BufferSize;
@@ -216,7 +216,7 @@ public sealed class Audio : IMMNotificationClient, IDisposable
                     if (volume.Mute || session.Mute) throw new InvalidOperationException("Output muted during trial.");
                     if (Percent(session.Volume) != app) throw new InvalidOperationException("App mixer volume changed during trial.");
                     if (trial?.SweepVolume is int setting ? !MatchesSweepVolume(setting, actual) : actual != windows)
-                        throw new InvalidOperationException($"Sony reported {actual}% during the {windows}% trial.");
+                        throw new InvalidOperationException($"The output reported {actual}% during the {windows}% trial.");
                 }
                 if (device.State != DeviceState.Active || (source != null && source.State != DeviceState.Active))
                     throw new InvalidOperationException("Audio device lost.");

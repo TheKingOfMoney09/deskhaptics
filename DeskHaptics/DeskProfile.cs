@@ -31,7 +31,7 @@ public sealed record DeskProfile(Endpoint Speaker, int Db, ResponseRow[] Rows)
         if (run is not { Schema: 1, target: not null, Entries: not null })
             throw new InvalidDataException("Choose a calibration log or grid.");
         var speaker = devices.SingleOrDefault(d => d.Id == run.target.Id)
-            ?? throw new InvalidDataException("Reconnect the calibrated Sony and refresh.");
+            ?? throw new InvalidDataException("Select the original haptic output for this profile.");
         var points = new Dictionary<(int, int), double>();
         int? db = null;
         foreach (var e in run.Entries)
@@ -49,8 +49,8 @@ public sealed record DeskProfile(Endpoint Speaker, int Db, ResponseRow[] Rows)
 
     public static DeskProfile FromPoints(Endpoint target, int db, Dictionary<(int Volume, int Hz), double> points)
     {
-        if (!target.Name.Contains("SRS-XB12", StringComparison.OrdinalIgnoreCase) || db is < -60 or > Trial.DefaultDb)
-            throw new InvalidDataException("Use an SRS-XB12 sweep at −18 dBFS or below.");
+        if (string.IsNullOrWhiteSpace(target.Id) || db is < -60 or > Trial.DefaultDb)
+            throw new InvalidDataException("Use a sweep for this device at −18 dBFS or below.");
         var rows = new List<ResponseRow>();
         for (int volume = 60; volume <= 95; volume += 5)
         {
@@ -61,7 +61,10 @@ public sealed record DeskProfile(Endpoint Speaker, int Db, ResponseRow[] Rows)
         return new(target, db, rows.ToArray());
     }
 
-    public static DeskProfile Discover(Endpoint[] devices, string? folder = null)
+    public static DeskProfile Discover(Endpoint[] devices, string? folder = null) =>
+        Find(devices, folder) ?? throw new InvalidDataException("No matching calibration. Connect the original output or load a sweep log.");
+
+    public static DeskProfile? Find(Endpoint[] devices, string? folder = null)
     {
         var dir = new DirectoryInfo(folder ?? Run.DefaultFolder);
         if (dir.Exists)
@@ -69,9 +72,9 @@ public sealed record DeskProfile(Endpoint Speaker, int Db, ResponseRow[] Rows)
             foreach (var file in dir.EnumerateFiles("*-grid.csv").OrderByDescending(f => f.LastWriteTimeUtc))
             {
                 try { return Load(file.FullName, devices); }
-                catch (Exception ex) when (ex is IOException or InvalidDataException or JsonException or ArgumentException) { }
+                catch (Exception ex) when (ex is IOException or InvalidDataException or JsonException or ArgumentException or UnauthorizedAccessException) { }
             }
         }
-        throw new InvalidDataException("Connect the calibrated Sony and refresh, or load a sweep log.");
+        return null;
     }
 }

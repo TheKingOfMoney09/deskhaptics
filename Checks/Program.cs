@@ -3,15 +3,38 @@ using NAudio.CoreAudioApi;
 using System.Text.Json;
 using System.Diagnostics;
 
-if (args is ["--live-window", var folderPath])
+if (args is ["--live-window" or "--fresh-window", var folderPath])
 {
     var thread = new Thread(() =>
     {
+        var empty = args[0] == "--fresh-window" ? Directory.CreateTempSubdirectory("DeskHapticsFresh-") : null;
         var app = new App();
-        var window = new LiveWindow { ShowInTaskbar = false, ShowActivated = false, Left = -3000,
+        var picker = new OutputPicker(empty?.FullName ?? Run.DefaultFolder);
+        var window = new LiveWindow(picker) { ShowInTaskbar = false, ShowActivated = false, Left = -3000,
             WindowStartupLocation = System.Windows.WindowStartupLocation.Manual };
         window.Show();
         var view = (System.Windows.FrameworkElement)window.Content;
+        if (empty != null)
+        {
+            var outputs = (System.Windows.Controls.ComboBox)window.FindName("OutputChoice");
+            var sources = (System.Windows.Controls.ComboBox)window.FindName("Source");
+            var start = (System.Windows.Controls.Button)window.FindName("RunButton");
+            Check(outputs.Items.Count > 1 && outputs.SelectedItem == null && !start.IsEnabled, "First run waits for a haptic device");
+            outputs.SelectedItem = picker.Devices.First(d => d.Id == Audio.DefaultOutput());
+            Check(!start.IsEnabled, "Block the Windows default");
+            var alternate = picker.Devices.First(d => !Audio.IsSystemOutput(d) && !d.Name.Contains("SRS-XB12"));
+            outputs.SelectedItem = alternate;
+            Check(start.IsEnabled && picker.Selected == alternate && picker.Profile == null, "Basic ready on another device");
+            Check(!sources.Items.Contains(alternate) && sources.SelectedItem != null, "Source excludes target");
+            var calibration = new MainWindow();
+            calibration.SelectDevices(alternate, sources.SelectedItem as Endpoint);
+            Check(calibration.ChosenOutput == alternate, "Pass selection to calibration");
+            calibration.Close();
+            var reopened = new OutputPicker(empty.FullName);
+            reopened.Refresh(Audio.List());
+            Check(reopened.Selected == alternate, "Remember device on relaunch");
+            Console.WriteLine($"First-run selection passed on {alternate.Name}. No playback started.");
+        }
         foreach (var mode in new[] { "Sound", "Controller" })
         {
             ((System.Windows.Controls.RadioButton)window.FindName(mode)).IsChecked = true;
@@ -21,15 +44,45 @@ if (args is ["--live-window", var folderPath])
             image.Render(view);
             var png = new System.Windows.Media.Imaging.PngBitmapEncoder();
             png.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(image));
-            using var file = File.Create(Path.Combine(folderPath, mode + ".png"));
+            if (empty != null) Check(picker.Selected != null && picker.Profile == null, "Mode switch retains basic output");
+            using var file = File.Create(Path.Combine(folderPath, (empty == null ? "" : "Basic") + mode + ".png"));
             png.Save(file);
         }
         window.Close();
         app.Shutdown();
+        if (empty != null)
+        {
+            foreach (var file in empty.EnumerateFiles()) file.Delete();
+            empty.Delete();
+        }
     });
     thread.SetApartmentState(ApartmentState.STA);
     thread.Start();
     thread.Join();
+    return;
+}
+
+if (args is ["--basic-silent", var deviceName])
+{
+    var devices = Audio.List();
+    var device = devices.Single(d => d.Name == deviceName || d.Id == deviceName);
+    Check(!Audio.IsSystemOutput(device), "Use a dedicated non-default device");
+    var source = devices.Single(d => d.Id == Audio.DefaultOutput());
+    var before = Audio.ReadVolume(device);
+    var route = new LiveRoute(LiveMode.Sound, source, device);
+    using var cancel = new CancellationTokenSource(TimeSpan.FromSeconds(4));
+    int reports = 0;
+    try
+    {
+        LiveEngine.Run(route, new LiveControls(), cancel, meters =>
+        {
+            Check(meters.Output == 0 && meters.Volume == before, "Basic output silent and Windows level unchanged");
+            reports++;
+        }, silentCheck: true);
+    }
+    catch (OperationCanceledException) when (cancel.IsCancellationRequested) { }
+    Check(reports > 20 && Audio.ReadVolume(device) == before, "Uncalibrated output test");
+    Console.WriteLine($"{source.Name} to {device.Name} · silent basic playback passed · {reports} reports · unchanged {before}%");
     return;
 }
 
@@ -43,9 +96,9 @@ if (args is ["--live-silent", var logPath])
     Console.WriteLine($"{profile.Rows.Length * 51} measured points, {imported.Rows.Length * 51} from export.");
     foreach (var row in profile.Rows)
         Console.WriteLine($"{row.Volume}% · body {row.BodyHz} Hz · detail {row.DetailHz} Hz · peak {row.Peak:F4}");
-    var headphones = devices.First(d => d.Name.StartsWith("Headphone", StringComparison.OrdinalIgnoreCase));
+    var headphones = devices.Single(d => d.Id == Audio.DefaultOutput() && d.Id != profile.Speaker.Id);
     int before = Audio.ReadVolume(profile.Speaker);
-    var route = new LiveRoute(LiveMode.Sound, headphones, profile, profile.Rows.First());
+    var route = new LiveRoute(LiveMode.Sound, headphones, profile.Speaker, profile, profile.Rows.First());
     using var cancel = new CancellationTokenSource(TimeSpan.FromSeconds(4));
     int reports = 0;
     try
@@ -58,7 +111,7 @@ if (args is ["--live-silent", var logPath])
     }
     catch (OperationCanceledException) when (cancel.IsCancellationRequested) { }
     Check(reports > 20 && Audio.ReadVolume(profile.Speaker) == before, "Live silent hardware check");
-    Console.WriteLine($"Loopback and silent Sony playback OK · {reports} meter updates · volume unchanged at {before}%.");
+    Console.WriteLine($"Loopback and silent playback on {profile.Speaker.Name} OK · {reports} meter updates · volume unchanged at {before}%.");
     return;
 }
 
@@ -358,6 +411,25 @@ try
         saved = restored;
     }
     Check(saved.Count == 408 && saved.Plan().Length == 0, "Restored full grid");
+    var picker = new OutputPicker(folder.FullName);
+    picker.Refresh([primary, target]);
+    Check(picker.Selected == target && picker.Profile?.Rows.Length == 8, "Adopt existing calibration on upgrade");
+    picker.Choose(primary);
+    Check(picker.Selected == primary && picker.Profile == null, "Changing output clears the previous profile");
+    try
+    {
+        picker.Import(saved.SummaryPath!);
+        throw new Exception("Used a different output's profile");
+    }
+    catch (InvalidDataException) { }
+    picker = new OutputPicker(folder.FullName);
+    picker.Refresh([target]);
+    Check(picker.Missing && picker.Selected == null && picker.Profile == null, "No fallback after disconnect");
+    picker.Refresh([target, primary]);
+    Check(picker.Selected == primary && picker.Profile == null, "Remember output ID after reconnect");
+    picker.Choose(target);
+    Check(picker.Profile?.Rows.Length == 8, "Reopen matching calibration after switching back");
+    Console.WriteLine("Output selection, profile isolation, persistence and reconnect checks passed.");
     try
     {
         CalibrationGrid.Restore(saved.SummaryPath!, [primary]);

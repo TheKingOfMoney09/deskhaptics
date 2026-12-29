@@ -2,7 +2,7 @@
 
 [Back to DeskHaptics](../README.md)
 
-Open **Calibration** in the app. A live profile needs at least one complete row in an automatic sweep. Use manual tests to check routing, stability and sound levels first.
+Choose **Haptic output** in the main window, then open **Calibration**. You can also select a different dedicated device in Calibration. The live window picks it up when you close Calibration. Basic mode needs no measurements. A measured profile needs at least one complete row in an automatic sweep. Use manual tests to check routing, stability and sound levels first.
 
 ## Live phone connection
 
@@ -12,7 +12,7 @@ The meter uses the last 0.75 seconds of phone data and removes the mean of each 
 
 ## Automatic calibration
 
-Start phyphox and connect your phone. Select the Sony SRS-XB12, check the physical setup, and arm at a Windows volume of 90% or below. Set the digital peak to −18 dBFS or lower. Use **Auto sweep** while present at the desk. The app changes only the selected Sony's Windows volume. It tries to restore the initial volume on completion or cancellation if the endpoint is still present and the volume has not been changed externally. Check the speaker setting after a disconnect.
+Start phyphox and connect your phone. Select your dedicated haptic output, check the physical setup, and arm at a Windows volume of 90% or below. Set the digital peak to −18 dBFS or lower. Use **Auto sweep** while present at the desk. The app changes only the selected device’s Windows volume. It tries to restore the initial volume on completion or cancellation if the endpoint is still present and the volume has not been changed externally. Check the speaker setting after a disconnect.
 
 The sweep covers 50–100 Hz in 1 Hz steps and Windows volume 60–95% in 5-point steps. Each row has 10 seconds of silence followed by 51 three-second tones with one second of rest. One start schedules all 408 points in about 29 minutes. Secure the speaker against sliding before starting. During a brief Wi-Fi interruption playback pauses for up to 30 seconds and retries the interrupted point up to twice if the same experiment recovers. A paused or changed experiment stops the run. Press Esc for movement, unwanted noise or discomfort. Automatic stop thresholds of 0.6 m/s² RMS or 1.5 m/s² peak are provisional. A phone cannot reliably detect speaker movement.
 
@@ -24,12 +24,12 @@ Each completed trial saves its phone samples in a local CSV beside the JSON run 
 
 If the low tone seems silent, arm the speaker and use **Check sound** before recording. This separate check plays three 2-second tones at −36 dBFS on a single stream, with one second of silence between them. The 440 Hz reference checks audibility and the 81 Hz and 65 Hz tones compare bass response at the same digital peak. The app disarms afterward. Keep the volume fixed. The check is excluded from calibration logs.
 
-1. Keep wired headphones as the normal output. Connect the Sony SRS-XB12 via Bluetooth. Stabilize the speaker and phone on the desk, away from edges. Clear loose objects. Use a moderate, fixed speaker volume. Note its setting, phone orientation, distance and contact materials.
-2. Select the headphones and the Sony by name and endpoint ID. Confirm the setup checkbox. In phyphox choose [Acceleration with g](https://phyphox.org/experiment/acceleration-with-g/) and start recording. Leave the phone untouched.
+1. Use your normal audio device for Windows playback and communications. Connect a separate speaker or shaker output. Stabilize the speaker and phone on the desk, away from edges. Clear loose objects. Use a moderate, fixed speaker volume. Note its setting, phone orientation, distance and contact materials.
+2. Select the game audio and haptic outputs by name and endpoint ID. Confirm the setup checkbox. In phyphox choose [Acceleration with g](https://phyphox.org/experiment/acceleration-with-g/) and start recording. Leave the phone untouched.
 3. Use Arm → Single test for a 2-second preview. Start at 65 Hz and −18 dBFS (12.6% digital peak). If weak and clean, manually try −12 dBFS (25.1%) and then −6 dBFS (50.1% maximum). Recheck the setup and rearm for each test. The initial sequence follows the sliders until edited. Start the sequence at a confirmed level for 10 seconds of silence, then a tone with 0.5 s ramps, 3 s steady and 4 s rest. Physical sound and vibration depend on volume, placement and hardware. The analyzer skips previews.
 4. Press Esc or Stop now for distortion, movement, overheating or discomfort. Bluetooth may retain buffered audio briefly. Pause interrupts the current trial and keeps remaining trials for manual rearming. Each completed or interrupted run disarms. Refresh and reselect after a disconnect.
 5. Record observations and export the phone's timestamped x/y/z acceleration as CSV. Keep the matching JSON log from Export log or `%LOCALAPPDATA%\DeskHaptics\Runs`. Keep both private. Log timestamps describe software events and include setup and buffering delays.
-6. For the response map, manually set the Sony's Windows volume to 60% and keep the digital peak fixed. The app allows 1–90% and stops a run if either volume changes. Click a frequency in the active row and use Single test. Rate the response after each test. A movement or distortion rating blocks that exact setting for the session. Repeat at a different Windows volume only after checking stability. The grid shows the latest rating and repeat count for this session. Ratings are saved in individual logs.
+6. For the response map, manually set the haptic device’s Windows volume to 60% and keep the digital peak fixed. The app allows 1–90% and stops a run if either volume changes. Click a frequency in the active row and use Single test. Rate the response after each test. A movement or distortion rating blocks that exact setting for the session. Repeat at a different Windows volume only after checking stability. The grid shows the latest rating and repeat count for this session. Ratings are saved in individual logs.
 7. In Sequence editor, Load checked sweep uses only the rated, completed points at the current endpoint, volume and digital peak. It starts with a baseline and repeats the first frequency at the end. Use a separate recording per row. Verify placement and levels before running a batch. Resolving 100 Hz requires more than 200 samples/s and sufficiently regular timing.
 
 ## Analyze a recording

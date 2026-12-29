@@ -19,21 +19,24 @@ public sealed class HapticDsp
     public double OutputPeak { get; private set; }
     public double Ceiling => ceiling;
 
-    public HapticDsp(LiveMode mode, int rate, ResponseRow row, int db)
+    public HapticDsp(LiveMode mode, int rate, ResponseRow? row, int db)
     {
-        if (rate is < 8000 or > 384000 || db is < -60 or > Trial.DefaultDb || row.Peak <= 0)
+        if (rate is < 8000 or > 384000 || db is < -60 or > Trial.DefaultDb || row?.Peak <= 0 ||
+            (row == null && db > LiveRoute.BasicDb))
             throw new ArgumentOutOfRangeException(nameof(rate));
         this.mode = mode;
         ceiling = Math.Pow(10, db / 20d);
         highPass = BiQuadFilter.HighPassFilter(rate, 24, 0.7071f);
         lowPass1 = BiQuadFilter.LowPassFilter(rate, 110, 0.5412f);
         lowPass2 = BiQuadFilter.LowPassFilter(rate, 110, 1.3066f);
-        step1 = Math.Tau * row.BodyHz / rate;
-        step2 = Math.Tau * row.DetailHz / rate;
+        step1 = Math.Tau * (row?.BodyHz ?? LiveRoute.BasicBodyHz) / rate;
+        step2 = Math.Tau * (row?.DetailHz ?? LiveRoute.BasicDetailHz) / rate;
         // Attenuate the stronger motor to balance the measured response.
-        double weaker = Math.Min(row.At(row.BodyHz), row.At(row.DetailHz));
-        response1 = weaker > 0 ? weaker / row.At(row.BodyHz) : 1;
-        response2 = weaker > 0 ? weaker / row.At(row.DetailHz) : 1;
+        double bodyResponse = row?.At(row.BodyHz) ?? 1;
+        double detailResponse = row?.At(row.DetailHz) ?? 1;
+        double weaker = Math.Min(bodyResponse, detailResponse);
+        response1 = weaker > 0 ? weaker / bodyResponse : 1;
+        response2 = weaker > 0 ? weaker / detailResponse : 1;
         attack = 1 - Math.Exp(-1.0 / (0.006 * rate));
         release = 1 - Math.Exp(-1.0 / ((mode == LiveMode.Sound ? 0.070 : 0.021) * rate));
         smooth = 1 - Math.Exp(-1.0 / (0.015 * rate));

@@ -19,15 +19,19 @@ public partial class LiveWindow : Window
     [DllImport("user32.dll")] static extern bool UnregisterHotKey(IntPtr hwnd, int id);
     readonly LiveControls controls = new();
     CancellationTokenSource? active;
-    bool closing, initialized, refreshing, hotkey, defaultSony;
-    DeskProfile? profile;
-    string? customPath;
+    bool closing, initialized, refreshing, hotkey, defaultOutput;
+    readonly OutputPicker outputs;
+    Endpoint? Target => outputs.Selected;
+    DeskProfile? Profile => outputs.Profile;
     LiveMode Mode => Sound.IsChecked == true ? LiveMode.Sound : LiveMode.Controller;
     ResponseRow? Row => RowChoice.SelectedItem as ResponseRow;
     IntPtr Handle => new WindowInteropHelper(this).Handle;
 
-    public LiveWindow()
+    public LiveWindow() : this(new OutputPicker(Run.DefaultFolder)) { }
+
+    public LiveWindow(OutputPicker picker)
     {
+        outputs = picker;
         InitializeComponent();
         Height = Math.Min(Height, SystemParameters.WorkArea.Height - 12);
         initialized = true;
@@ -43,12 +47,12 @@ public partial class LiveWindow : Window
         Closed += (_, _) => SystemEvents.PowerModeChanged -= PowerChanged;
         Activated += (_, _) =>
         {
-            if (active == null && profile != null)
+            if (active == null && Target != null)
             {
                 try
                 {
-                    bool current = Audio.IsSystemOutput(profile.Speaker);
-                    if (current != defaultSony || Mode == LiveMode.Controller) RefreshOutputs();
+                    bool current = Audio.IsSystemOutput(Target);
+                    if (current != defaultOutput || Mode == LiveMode.Controller) RefreshOutputs();
                 }
                 catch (Exception ex) { StatusLine.Text = ex.Message; }
             }
@@ -73,41 +77,51 @@ public partial class LiveWindow : Window
 
     void RefreshClicked(object sender, RoutedEventArgs e) => RefreshOutputs();
 
-    void RefreshOutputs()
+    void RefreshOutputs() => UpdateRouting(() => outputs.Refresh(Audio.List()));
+
+    void OutputChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (initialized && !refreshing && active == null && OutputChoice.SelectedItem is Endpoint output)
+            UpdateRouting(() => outputs.Choose(output));
+    }
+
+    void UpdateRouting(Action change)
     {
         if (active != null || refreshing) return;
         refreshing = true;
+        var previousId = Target?.Id;
         int previousVolume = Row?.Volume ?? 85;
         string? selected = (Source.SelectedItem as Endpoint)?.Id;
+        string? error = null;
         try
         {
-            var devices = Audio.List();
-            var loaded = customPath == null ? DeskProfile.Discover(devices) : DeskProfile.Load(customPath, devices);
-            var choices = devices.Where(d => d.Id != loaded.Speaker.Id).ToArray();
+            change();
+            OutputChoice.ItemsSource = outputs.Devices;
+            OutputChoice.SelectedItem = Target;
+            OutputPrompt.Visibility = Target == null ? Visibility.Visible : Visibility.Collapsed;
+            var choices = outputs.Devices.Where(d => d.Id != Target?.Id).ToArray();
             string? system = Audio.DefaultOutput();
-            profile = loaded;
             Source.ItemsSource = choices;
             Source.SelectedItem = choices.FirstOrDefault(d => d.Id == selected)
-                ?? choices.FirstOrDefault(d => d.Id == system)
-                ?? choices.FirstOrDefault(d => d.Name.StartsWith("Headphone", StringComparison.OrdinalIgnoreCase));
-            defaultSony = Audio.IsSystemOutput(loaded.Speaker);
-            OutputName.Text = loaded.Speaker.Name;
-            OutputName.ToolTip = loaded.Speaker.Id;
-            RowChoice.ItemsSource = loaded.Rows;
-            RowChoice.SelectedItem = loaded.Rows.MinBy(r => Math.Abs(r.Volume - previousVolume));
-            ProfileInfo.Text = $"{loaded.Rows.Length * 51} points   /   {loaded.Db} dBFS   /   50–100 Hz";
+                ?? choices.FirstOrDefault(d => d.Id == system);
+            defaultOutput = Target != null && Audio.IsSystemOutput(Target);
+            RowChoice.ItemsSource = Profile?.Rows;
+            // Do not carry high settings from a different speaker to a new one.
+            if (previousId != Target?.Id)
+            {
+                if (previousId != null || Profile == null) Strength.Value = Math.Min(Strength.Value, 35);
+                if (previousId != null) previousVolume = 60;
+            }
+            RowChoice.SelectedItem = Profile?.Rows.MinBy(r => Math.Abs(r.Volume - previousVolume));
         }
-        catch (Exception ex)
-        {
-            profile = null;
-            Source.ItemsSource = RowChoice.ItemsSource = null;
-            OutputName.Text = "No matching speaker";
-            StatusLine.Text = ex.Message;
-            ProfileInfo.Text = "Waiting for calibration";
-            if (customPath != null) customPath = null;
-        }
+        catch (Exception ex) { error = ex.Message; }
         finally { refreshing = false; }
         UpdatePage();
+        if (error != null)
+        {
+            RunButton.IsEnabled = false;
+            StatusLine.Text = error + " Refresh to retry.";
+        }
     }
 
     void ModeChanged(object sender, RoutedEventArgs e) => UpdatePage();
@@ -126,30 +140,51 @@ public partial class LiveWindow : Window
         ModeHint.Text = sound ? "Bass from 24–110 Hz. Set resonance mix to 0% for filtered audio alone."
             : "Games must send rumble to the virtual Xbox pad. Some games disable it during keyboard play.";
         StateLabel.Text = "Idle";
-        SafetyNote.Text = "Secure the Sony away from edges. Stop if it moves or distorts.";
+        SafetyNote.Text = outputs.Notice ?? "Use a dedicated speaker or shaker. Never select headphones you are wearing.";
         RunButton.IsEnabled = false;
         PlotCurve();
-        if (profile == null || Row is not ResponseRow row)
+        bool measured = Profile != null && Row != null;
+        RowChoice.Visibility = CurvePanel.Visibility = measured ? Visibility.Visible : Visibility.Collapsed;
+        FixedVolume.Visibility = BasicPanel.Visibility = measured ? Visibility.Collapsed : Visibility.Visible;
+        if (Profile is { } profile && Row is ResponseRow row)
         {
-            PeakLabel.Text = "No profile";
-            PeakReading.Text = TuningLabel.Text = "";
-            return;
+            ProfileTitle.Text = "Desk response";
+            ProfileInfo.Text = $"{profile.Rows.Length * 51} points   /   {profile.Db} dBFS   /   50–100 Hz";
+            PeakLabel.Text = $"{row.BestHz} Hz peak";
+            PeakReading.Text = $"{row.Peak:F4} m/s² above baseline at {row.Volume}%";
+            TuningLabel.Text = sound ? $"Resonance assist   ·   {row.BodyHz} Hz"
+                : $"Large   {row.BodyHz} Hz      Small   {row.DetailHz} Hz";
         }
-        PeakLabel.Text = $"{row.BestHz} Hz peak";
-        PeakReading.Text = $"{row.Peak:F4} m/s² above baseline at {row.Volume}%";
-        TuningLabel.Text = sound ? $"Resonance assist   ·   {row.BodyHz} Hz"
-            : $"Large   {row.BodyHz} Hz      Small   {row.DetailHz} Hz";
-        if (!sound && !VirtualPad.Installed)
+        else
+        {
+            ProfileTitle.Text = Target == null ? "Set up your outputs" : "Basic mode";
+            ProfileInfo.Text = Target == null ? "No device selected" : $"Uncalibrated   /   {LiveRoute.BasicDb} dBFS";
+            BasicTitle.Text = Target == null ? "Choose a haptic output" : "Ready without a phone";
+            BasicHelp.Text = Target == null
+                ? "Keep your main audio on your usual device. Choose a separate speaker or shaker for vibration."
+                : "This output has no matching measurements. Use the preset or open Calibration to measure your desk.";
+            PeakLabel.Text = Target == null ? "Two devices" : $"{LiveRoute.BasicBodyHz} Hz  /  {LiveRoute.BasicDetailHz} Hz";
+            PeakReading.Text = Target == null ? "Game audio and vibration stay separate." : "Preset frequencies";
+            TuningLabel.Text = Target == null ? "Calibration is optional." :
+                sound ? $"Resonance assist   ·   {LiveRoute.BasicBodyHz} Hz" : "Large motor  /  Small motor";
+        }
+        if (Target == null)
+            StatusLine.Text = outputs.Missing ? "Saved output disconnected. Reconnect and refresh, or choose another output."
+                : outputs.Devices.Length < 2 ? "Connect a separate playback device and click Refresh."
+                : "Select your speaker or shaker under Haptic output.";
+        else if (defaultOutput)
+            StatusLine.Text = "Choose a separate haptic output, or move Windows playback and communications to your main device.";
+        else if (!sound && !VirtualPad.Installed)
             StatusLine.Text = "Install ViGEmBus for controller mode, then refresh.";
-        else if (defaultSony)
-            StatusLine.Text = "In Windows sound, set playback and communications to your headphones. Then refresh.";
         else if (sound && Source.SelectedItem == null)
             StatusLine.Text = "Select the device playing the game audio.";
         else
         {
             RunButton.IsEnabled = true;
-            StatusLine.Text = $"Start sets only the Sony to {row.Volume}%. Stop restores its previous level if unchanged.";
-            if (row.Volume == 95) SafetyNote.Text = "Highest tested volume. Secure the speaker and keep it in sight.";
+            StatusLine.Text = Row is { } selected
+                ? $"Start sets the haptic output to {selected.Volume}%. Stop restores its previous level if unchanged."
+                : "Start keeps the current Windows volume. Set it low before playing.";
+            if (Row?.Volume == 95) SafetyNote.Text = "Highest tested volume. Secure the speaker and keep it in sight.";
         }
     }
 
@@ -206,16 +241,23 @@ public partial class LiveWindow : Window
         var dialog = new OpenFileDialog { InitialDirectory = Run.DefaultFolder, Title = "Choose a measured profile",
             Filter = "Calibration grid or run|*-grid.csv;*.json" };
         if (dialog.ShowDialog(this) != true) return;
-        customPath = dialog.FileName;
-        RefreshOutputs();
+        try { outputs.Import(dialog.FileName); }
+        catch (Exception ex) { StatusLine.Text = ex.Message; return; }
+        UpdateRouting(() => { });
     }
 
     void OpenCalibration(object sender, RoutedEventArgs e)
     {
         if (active != null) return;
-        new MainWindow { Owner = this }.ShowDialog();
-        customPath = null;
-        RefreshOutputs();
+        var calibration = new MainWindow { Owner = this };
+        calibration.SelectDevices(Target, Source.SelectedItem as Endpoint);
+        calibration.ShowDialog();
+        UpdateRouting(() =>
+        {
+            outputs.Refresh(Audio.List());
+            if (calibration.ChosenOutput is Endpoint chosen && outputs.Devices.Any(d => d.Id == chosen.Id))
+                outputs.Choose(chosen, recalibrated: true);
+        });
     }
 
     void OpenSound(object sender, RoutedEventArgs e)
@@ -261,10 +303,10 @@ public partial class LiveWindow : Window
     async void ToggleRun(object sender, RoutedEventArgs e)
     {
         if (active != null) { active.Cancel(); return; }
-        if (profile == null || Row == null) return;
-        var route = new LiveRoute(Mode, Source.SelectedItem as Endpoint, profile, Row);
-        if (route.Row.Volume == 95 && MessageBox.Show(this,
-            "This is the highest calibrated level. Is the Sony secure and within sight?",
+        if (Target == null || !RunButton.IsEnabled) return;
+        var route = new LiveRoute(Mode, Mode == LiveMode.Sound ? Source.SelectedItem as Endpoint : null, Target, Profile, Row);
+        if (route.Row?.Volume == 95 && MessageBox.Show(this,
+            $"This is the highest calibrated level. Is {route.Output.Name} secure and within sight?",
             "Start at 95%?", MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) != MessageBoxResult.Yes) return;
         using var cancel = new CancellationTokenSource();
         active = cancel;
@@ -273,7 +315,7 @@ public partial class LiveWindow : Window
         RunButton.Content = "Stop haptics";
         RunButton.Background = new SolidColorBrush(Color.FromRgb(180, 51, 61));
         StateLabel.Text = "Starting";
-        StatusLine.Text = "Opening the dedicated Sony output…";
+        StatusLine.Text = $"Opening {route.Output.Name}…";
         SafetyNote.Text = hotkey ? "Stop from any app with Ctrl + Shift + F10, or press Esc here."
             : "Global shortcut unavailable. Press Esc in this window to stop.";
         string? error = null;
@@ -283,7 +325,7 @@ public partial class LiveWindow : Window
             StateLabel.Text = "Live";
             Meters(meters);
             string source = route.Mode == LiveMode.Sound ? route.Source!.Name : "Virtual Xbox 360";
-            StatusLine.Text = $"{source}   →   Sony {meters.Volume}%   ·   App mixer {meters.Mixer}%   ·   Limit {route.Profile.Db} dBFS";
+            StatusLine.Text = $"{source}   →   {route.Output.Name} {meters.Volume}%   ·   App mixer {meters.Mixer}%   ·   Limit {route.Db} dBFS";
         });
         try
         {

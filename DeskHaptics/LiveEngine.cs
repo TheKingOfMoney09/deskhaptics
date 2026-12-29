@@ -13,16 +13,24 @@ public sealed class LiveControls
 
 public record LiveMeters(double Input, double Output, MotorLevels Motors, int Volume, int Mixer);
 
-public sealed record LiveRoute(LiveMode Mode, Endpoint? Source, DeskProfile Profile, ResponseRow Row)
+public sealed record LiveRoute(LiveMode Mode, Endpoint? Source, Endpoint Output,
+    DeskProfile? Profile = null, ResponseRow? Row = null)
 {
+    public const int BasicDb = -24;
+    public const int BasicBodyHz = 75;
+    public const int BasicDetailHz = 95;
+    public int Db => Profile?.Db ?? BasicDb;
+
     public void Validate()
     {
-        if (Mode == LiveMode.Sound && (Source == null || Source.Id == Profile.Speaker.Id))
+        if (string.IsNullOrWhiteSpace(Output.Id) || Source?.Id == Output.Id ||
+            (Mode == LiveMode.Sound && Source == null))
             throw new InvalidOperationException("Select a separate Windows playback device for game audio.");
-        if (!Profile.Speaker.Name.Contains("SRS-XB12", StringComparison.OrdinalIgnoreCase) ||
-            !Profile.Rows.Contains(Row) || Row.Volume is < 60 or > 95 || Row.Volume % 5 != 0 ||
+        if (Profile == null && Row == null) return;
+        if (Profile == null || Row == null || Profile.Speaker.Id != Output.Id || !Profile.Rows.Contains(Row) ||
+            Row.Volume is < 60 or > 95 || Row.Volume % 5 != 0 ||
             Profile.Db is < -60 or > Trial.DefaultDb)
-            throw new InvalidOperationException("Load a matching Sony calibration.");
+            throw new InvalidOperationException("Load a calibration for the selected haptic output.");
     }
 }
 
@@ -33,7 +41,7 @@ public static class LiveEngine
         Action<LiveMeters> report, bool silentCheck = false)
     {
         route.Validate();
-        var target = route.Profile.Speaker;
+        var target = route.Output;
         var source = route.Mode == LiveMode.Sound ? route.Source : null;
         var token = stop.Token;
         token.ThrowIfCancellationRequested();
@@ -41,7 +49,7 @@ public static class LiveEngine
         try
         {
             if (!silentCheck && Audio.IsSystemOutput(target))
-                throw new InvalidOperationException("Set both Windows audio and communications to your headphones first.");
+                throw new InvalidOperationException("Choose a haptic output separate from Windows playback and communications.");
             using var pad = route.Mode == LiveMode.Controller ? new VirtualPad() : null;
             using var devices = new MMDeviceEnumerator();
             using var speaker = Audio.Open(devices, target);
@@ -49,16 +57,16 @@ public static class LiveEngine
             using var capture = primary?.AudioClient;
             using var output = speaker.AudioClient;
             var wave = WaveFormat.CreateIeeeFloatWaveFormat(output.MixFormat.SampleRate, output.MixFormat.Channels);
-            var dsp = new HapticDsp(route.Mode, wave.SampleRate, route.Row, route.Profile.Db);
+            var dsp = new HapticDsp(route.Mode, wave.SampleRate, route.Row, route.Db);
             output.Initialize(AudioClientShareMode.Shared, AudioClientStreamFlags.None, 400000, 0, wave, Guid.Empty);
             var render = output.AudioRenderClient;
             int capacity = output.BufferSize;
             if (capacity <= 0 || capacity > wave.SampleRate / 4) throw new InvalidOperationException("Unexpected WASAPI buffer size.");
             var level = speaker.AudioEndpointVolume;
-            var mixer = speaker.AudioSessionManager.SimpleAudioVolume ?? throw new InvalidOperationException("Cannot read the Sony app mixer.");
+            var mixer = speaker.AudioSessionManager.SimpleAudioVolume ?? throw new InvalidOperationException("Cannot read the output mixer.");
             int app = (int)Math.Round(100 * mixer.Volume);
             if (app == 0 || mixer.Mute || level.Mute)
-                throw new InvalidOperationException("Unmute the Sony and DeskHaptics in Windows Volume Mixer.");
+                throw new InvalidOperationException("Unmute the haptic output and DeskHaptics in Windows Volume Mixer.");
 
             int inputChannels = 0;
             float[] packet = [];
@@ -80,10 +88,11 @@ public static class LiveEngine
             var mono = new float[capacity];
             var samples = new float[capacity * wave.Channels];
             int initial = Audio.ReadVolume(target);
-            if (initial is 0 or > 95) throw new InvalidOperationException("Set the Sony between 1% and 95% first.");
-            using var volume = new Audio.SweepVolume(audio, initial);
-            int requested = silentCheck ? initial : route.Row.Volume;
-            if (!silentCheck) volume.Set(requested, token);
+            if (initial is 0 or > 95) throw new InvalidOperationException("Set the haptic output between 1% and 95% first.");
+            // Basic mode never writes to the endpoint's volume, even on stop.
+            int requested = silentCheck ? initial : route.Row?.Volume ?? initial;
+            using var volume = !silentCheck && route.Row != null ? new Audio.SweepVolume(audio, initial) : null;
+            volume?.Set(requested, token);
             token.ThrowIfCancellationRequested();
             long lastReport = Environment.TickCount64 - 100;
             bool capturing = false, rendering = false;
@@ -101,7 +110,7 @@ public static class LiveEngine
                             throw new InvalidOperationException("Playback device lost. Refresh the outputs.");
                         int actual = (int)Math.Round(level.MasterVolumeLevelScalar * 100);
                         if (!Audio.MatchesSweepVolume(requested, actual) || level.Mute || mixer.Mute || (int)Math.Round(mixer.Volume * 100) != app)
-                            throw new InvalidOperationException("Sony volume or DeskHaptics mixer changed. Check the levels and restart.");
+                            throw new InvalidOperationException("Haptic output or mixer volume changed. Check the levels and restart.");
                         report(new LiveMeters(dsp.InputPeak, dsp.OutputPeak, motors, actual, app));
                         dsp.ResetMeters();
                         lastReport = now;
