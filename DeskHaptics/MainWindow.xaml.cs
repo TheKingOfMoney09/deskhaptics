@@ -10,6 +10,7 @@ public partial class MainWindow : Window
     bool armed;
     bool paused;
     bool closing;
+    bool edited;
     CancellationTokenSource? stop;
     Run? log;
     string reason = "";
@@ -17,8 +18,13 @@ public partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
-        Queue.Items.Add(new Trial(65, -36, true));
-        Queue.Items.Add(new Trial(65, -36));
+        Db.Maximum = Trial.Limit;
+        Db.Value = Trial.DefaultDb;
+        Queue.Items.Add(Tone() with { Baseline = true });
+        Queue.Items.Add(Tone());
+        Hz.ValueChanged += (_, _) => UpdateTone();
+        Db.ValueChanged += (_, _) => UpdateTone();
+        UpdateTone();
         Refresh(this, new RoutedEventArgs());
         SystemEvents.PowerModeChanged += PowerChanged;
         Closed += (_, _) => SystemEvents.PowerModeChanged -= PowerChanged;
@@ -88,9 +94,30 @@ public partial class MainWindow : Window
     }
 
     Trial Tone() => new((int)Hz.Value, (int)Db.Value);
-    void Add(object sender, RoutedEventArgs e) => Queue.Items.Add(Tone());
-    void AddBaseline(object sender, RoutedEventArgs e) => Queue.Items.Add(Tone() with { Baseline = true });
-    void Remove(object sender, RoutedEventArgs e) => Queue.Items.Remove(Queue.SelectedItem);
+    void UpdateTone()
+    {
+        var tone = Tone();
+        Level.Text = $"{tone.Db} dBFS · {tone.Peak:P1} peak";
+        if (!edited) Queue.Items[1] = tone;
+    }
+
+    void Add(object sender, RoutedEventArgs e)
+    {
+        edited = true;
+        Queue.Items.Add(Tone());
+    }
+
+    void AddBaseline(object sender, RoutedEventArgs e)
+    {
+        edited = true;
+        Queue.Items.Add(Tone() with { Baseline = true });
+    }
+
+    void Remove(object sender, RoutedEventArgs e)
+    {
+        edited = true;
+        Queue.Items.Remove(Queue.SelectedItem);
+    }
     void Sweep(object sender, RoutedEventArgs e)
     {
         Queue.Items.Clear();
@@ -148,7 +175,7 @@ public partial class MainWindow : Window
         }
     }
 
-    void Test(object sender, RoutedEventArgs e) => Begin([Tone()]);
+    void Test(object sender, RoutedEventArgs e) => Begin([Tone() with { Preview = true }]);
     void Sequence(object sender, RoutedEventArgs e) => Begin(Queue.Items.Cast<Trial>().ToArray());
 
     async void Begin(Trial[] trials)
@@ -212,8 +239,9 @@ public partial class MainWindow : Window
         finally
         {
             stop = null;
-            if (paused)
+            if (paused && !trials[0].Preview)
             {
+                edited = true;
                 Queue.Items.Clear();
                 foreach (var trial in trials.Skip(index)) Queue.Items.Add(trial);
                 reason += " · Rearm and start sequence to retry remaining trials.";

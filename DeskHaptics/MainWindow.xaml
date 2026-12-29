@@ -39,7 +39,7 @@
                 <WrapPanel>
                     <Button x:Name="Arm" Content="Arm" Click="ToggleArm"/>
                     <Button x:Name="RouteCheck" Content="Check sound" Click="CheckSound" IsEnabled="False"/>
-                    <Button x:Name="Single" Content="Single test" Click="Test" IsEnabled="False"/>
+                    <Button x:Name="Single" Content="Single test · 2 s" Click="Test" IsEnabled="False"/>
                     <Button x:Name="Start" Content="Start sequence" Click="Sequence" IsEnabled="False"
                             Background="#006D62" Foreground="White"/>
                     <Button x:Name="Pause" Content="Pause" Click="PauseRun" IsEnabled="False"/>
@@ -77,9 +77,9 @@
                         <Slider x:Name="Hz" Minimum="60" Maximum="81" Value="65" IsSnapToTickEnabled="True"/>
                     </StackPanel>
                     <StackPanel Grid.Column="2">
-                        <TextBlock Text="Digital peak · max −30 dBFS" FontWeight="SemiBold"/>
-                        <TextBlock FontSize="23" Text="{Binding Value, ElementName=Db, StringFormat={}{0:0} dBFS}"/>
-                        <Slider x:Name="Db" Minimum="-60" Maximum="-30" Value="-36" IsSnapToTickEnabled="True"/>
+                        <TextBlock Text="Digital peak · max −6 dBFS" FontWeight="SemiBold"/>
+                        <TextBlock x:Name="Level" FontSize="23"/>
+                        <Slider x:Name="Db" Minimum="-60" IsSnapToTickEnabled="True"/>
                     </StackPanel>
                 </Grid>
                 <StackPanel x:Name="Editor">

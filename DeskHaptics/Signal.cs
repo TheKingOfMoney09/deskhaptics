@@ -1,19 +1,20 @@
 namespace DeskHaptics;
 
-public record Trial(int Hz, int Db, bool Baseline = false)
+public record Trial(int Hz, int Db, bool Baseline = false, bool Preview = false)
 {
-    public const int Limit = -30;
+    public const int Limit = -6;
+    public const int DefaultDb = -18;
     public double Peak => Baseline ? 0 : Math.Pow(10, Db / 20.0);
     public double Ramp => Baseline ? 0 : 0.5;
-    public double Steady => Baseline ? 10 : 3;
-    public double Rest => Baseline ? 0 : 4;
+    public double Steady => Baseline ? 10 : Preview ? 1 : 3;
+    public double Rest => Baseline ? 0 : Preview ? 1 : 4;
     public double Duration => Steady + 2 * Ramp + Rest;
-    public string Label => Baseline ? "Baseline · 10 s silence" : $"{Hz} Hz    {Db} dBFS    4 s tone + 4 s rest";
+    public string Label => Baseline ? "Baseline · 10 s silence" : $"{Hz} Hz    {Db} dBFS    {Duration - Rest} s tone + {Rest} s rest";
 
     public void Validate()
     {
         if (Hz is < 60 or > 81 || Db is < -60 or > Limit)
-            throw new ArgumentOutOfRangeException(nameof(Trial), "Use 60–81 Hz and −60 to −30 dBFS.");
+            throw new ArgumentOutOfRangeException(nameof(Trial), "Use 60–81 Hz and −60 to −6 dBFS.");
     }
 }
 
@@ -44,14 +45,14 @@ public sealed class Signal
         peak = trial?.Peak ?? Math.Pow(10, CheckDb / 20.0);
         step = Math.Tau * (trial?.Hz ?? CheckFrequencies[0]) / rate;
         ramp = trial == null ? rate / 4 : rate / 2;
-        tone = trial == null ? 2 * rate : trial.Baseline ? 0 : 4 * rate;
+        tone = trial == null ? 2 * rate : trial.Baseline ? 0 : (int)((trial.Duration - trial.Rest) * rate);
         Frames = trial == null ? CheckFrequencies.Length * 3 * rate : (int)(trial.Duration * rate);
     }
 
     public string Stage(int playedFrames)
     {
         int seconds = playedFrames / rate;
-        if (trial != null) return seconds < 4 || trial.Baseline ? trial.Label : "Silent rest";
+        if (trial != null) return playedFrames < tone || trial.Baseline ? trial.Label : "Silent rest";
         if (seconds % 3 == 2 || seconds >= 9) return "Silent gap";
         return $"{CheckFrequencies[seconds / 3]} Hz · {CheckDb} dBFS";
     }

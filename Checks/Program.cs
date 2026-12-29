@@ -70,12 +70,21 @@ foreach (int channels in new[] { 1, 2, 6 })
 var silence = new Signal(new Trial(60, -36, true), 48000, 1);
 var baseline = new float[480000];
 Check(silence.Fill(baseline) == baseline.Length && baseline.All(x => x == 0), "Baseline");
-foreach (var invalid in new[] { new Trial(59, -36), new Trial(82, -36), new Trial(60, -29), new Trial(60, -61) })
+foreach (var invalid in new[] { new Trial(59, -36), new Trial(82, -36), new Trial(60, -5), new Trial(60, -61) })
 {
     try { invalid.Validate(); throw new Exception("Invalid settings accepted"); }
     catch (ArgumentOutOfRangeException) { }
 }
 Console.WriteLine("Signal checks passed.");
+foreach (int db in new[] { -18, -12, -6 })
+{
+    var trial = new Trial(65, db, Preview: true);
+    var preview = new Signal(trial, 48000, 2);
+    var output = new float[preview.Frames * 2];
+    Check(preview.Fill(output) == 144000, "Preview duration");
+    Check(Math.Abs(output.Max() - Math.Pow(10, db / 20.0)) < 1e-6, "Preview peak");
+    Check(output.Skip(192000).All(x => x == 0), "Preview rest");
+}
 var check = new Signal(null, 48000, 2);
 var samples = new float[check.Frames * 2];
 Check(check.Fill(samples) == 9 * 48000, "Check duration");

@@ -4,7 +4,7 @@ $null = New-Item -ItemType Directory -Path $folder
 $analyzer = Join-Path $PSScriptRoot '../Analyze/bin/Debug/net10.0/Analyze.dll'
 $csv = Join-Path $folder 'synthetic.csv'
 $log = Join-Path $folder 'synthetic.json'
-Set-Content $log '{"Schema":1,"TickRate":1000,"Entries":[{"Id":"b","Status":"Completed","StartTicks":0,"EndTicks":10000,"Trial":{"Baseline":true,"Hz":65,"Db":-36}},{"Id":"t","Status":"Completed","StartTicks":10000,"EndTicks":18000,"Trial":{"Baseline":false,"Hz":65,"Db":-36}}]}'
+Set-Content $log '{"Schema":1,"TickRate":1000,"Entries":[{"Id":"b","Status":"Completed","StartTicks":0,"EndTicks":10000,"Trial":{"Baseline":true,"Hz":65,"Db":-36}},{"Id":"t","Status":"Completed","StartTicks":10000,"EndTicks":18000,"Trial":{"Baseline":false,"Hz":65,"Db":-18}},{"Id":"p","Status":"Completed","StartTicks":18000,"EndTicks":21000,"Trial":{"Preview":true,"Baseline":false,"Hz":65,"Db":-6}}]}'
 foreach ($rate in 100, 250) {
     $rows = [Collections.Generic.List[string]]::new()
     $rows.Add('Time (s);Acceleration x (m/s²);Acceleration y (m/s²);Acceleration z (m/s²)')

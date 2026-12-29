@@ -46,9 +46,14 @@ try
         bool baseline = trial.GetProperty("Baseline").GetBoolean();
         int hz = trial.GetProperty("Hz").GetInt32();
         int db = trial.GetProperty("Db").GetInt32();
-        if (begin < previousEnd || end <= begin || hz is < 60 or > 81 || db is < -60 or > -30)
+        if (begin < previousEnd || end <= begin || hz is < 60 or > 81 || db is < -60 or > -6)
             throw new InvalidDataException("Overlapping or invalid trial.");
         previousEnd = end;
+        if (trial.TryGetProperty("Preview", out var preview) && preview.GetBoolean())
+        {
+            Console.Error.WriteLine($"Skipping short listening test {id}. Use a full sequence for measurements.");
+            continue;
+        }
         double time = offset + (begin - start) / clock;
         double center = time + (baseline ? 5 : 2);
         double radius = baseline ? 3 : 1;
