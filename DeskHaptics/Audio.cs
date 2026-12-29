@@ -60,12 +60,31 @@ public sealed class Audio : IMMNotificationClient, IDisposable
     }
 
     public void OnDeviceAdded(string id) { }
-    public void OnDefaultDeviceChanged(DataFlow flow, Role role, string id) { }
+    internal bool DedicatedOnly { get; init; }
+
+    public void OnDefaultDeviceChanged(DataFlow flow, Role role, string id)
+    {
+        if (!DedicatedOnly || flow != DataFlow.Render || id != target.Id) return;
+        Loss = "The Sony became a Windows default output. Choose your headphones and restart.";
+        try { stop.Cancel(); }
+        catch (ObjectDisposedException) { }
+    }
+
+    public static string? DefaultOutput(Role role = Role.Multimedia)
+    {
+        using var devices = new MMDeviceEnumerator();
+        if (!devices.HasDefaultAudioEndpoint(DataFlow.Render, role)) return null;
+        using var device = devices.GetDefaultAudioEndpoint(DataFlow.Render, role);
+        return device.ID;
+    }
+
+    public static bool IsSystemOutput(Endpoint output) =>
+        DefaultOutput() == output.Id || DefaultOutput(Role.Console) == output.Id || DefaultOutput(Role.Communications) == output.Id;
     public void OnPropertyValueChanged(string id, PropertyKey key) { }
 
     // IMMDevice is apartment-bound. Pass endpoint IDs across threads and acquire
     // the COM objects on the thread that owns the operation.
-    static MMDevice Open(MMDeviceEnumerator devices, Endpoint endpoint)
+    internal static MMDevice Open(MMDeviceEnumerator devices, Endpoint endpoint)
     {
         var device = devices.GetDevice(endpoint.Id);
         if (device.ID == endpoint.Id && device.State == DeviceState.Active && device.DataFlow == DataFlow.Render)

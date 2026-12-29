@@ -1,19 +1,39 @@
 # DeskHaptics
 
-Experimental Windows 11 desk vibration calibration for a dedicated Bluetooth speaker. A phone measures desk acceleration. Playback uses a single explicitly selected WASAPI shared-mode endpoint. The app starts disarmed and leaves Windows routing unchanged. Only automatic calibration adjusts the selected speaker's Windows volume.
+Windows 11 desk haptics for a dedicated Sony SRS-XB12. Use the bass in your normal playback device or the rumble a game sends to a virtual Xbox controller. The app opens idle. Live playback uses a saved phone calibration and works without the phone connected.
+
+## Live playback
+
+1. Keep the Sony secure and away from the desk edge. Use **Windows sound** to make your headphones the default playback and communications device. Leave game audio routed to them. **Refresh** checks the devices again. DeskHaptics does not change Windows defaults.
+2. The latest usable local sweep loads automatically. **Load profile** also accepts an original `*-grid.csv` with its JSON logs or a standalone run JSON. Only complete 51-frequency rows are offered, and the original speaker endpoint ID must match. **Calibration** opens the measurement window.
+3. Choose **Sound** or **Controller**. Select a measured Windows volume, start with low strength, then click **Start haptics**. Starting sets only the Sony's volume. Stopping restores its earlier level if the endpoint is still present and the volume is unchanged. Check the level after a disconnect. The digital peak stays at or below the calibration level.
+4. Adjust strength while playing. Use **Stop haptics**, Esc in the window, or **Ctrl + Shift + F10** from a game when the shortcut is available. Stop for movement, heat or distortion. Bluetooth adds latency and can briefly retain buffered sound. The strength slider is a signal control, not a physical acceleration guarantee.
+
+### Sound
+
+Select the device where you hear the game. [WASAPI loopback](https://learn.microsoft.com/en-us/windows/win32/coreaudio/loopback-recording) reads its shared playback mix, including other apps on that device. Audio stays in memory. The app mixes the channels to mono, filters roughly 24–110 Hz, and applies the selected gain with a peak limiter. **Resonance mix** blends the amplified bass waveform at 0% with a tone following the bass envelope at 100%. The tone uses the strongest measured point from 50–92 Hz at the selected volume.
+
+### Controller
+
+This mode requires the [ViGEmBus 1.22 driver](https://github.com/nefarius/ViGEmBus/releases/tag/v1.22.0). The [project is retired](https://docs.nefarius.at/projects/ViGEm/End-of-Life/). Use **Driver setup** for the optional installer or release page. After installing, refresh and start haptics before opening a game. Select the virtual Xbox 360 pad in the game and enable vibration.
+
+The virtual gamepad stays neutral. No game files are modified. Only feedback sent to this pad is available. Some games suppress rumble when the keyboard or another controller is active. Use Sound for those games. Large and small motor speeds drive separate measured peaks from 50–92 and 95–100 Hz. The stronger response is attenuated to balance the motors. Unrefreshed commands expire after three seconds, including long steady effects. Stop disconnects the virtual pad.
 
 ## Build and launch
 
-Install the .NET 10 SDK with Windows Desktop support. Tested with SDK 10.0.302 and NAudio.Wasapi 2.2.1.
+Install the .NET 10 SDK with Windows Desktop support. The project uses NAudio.Wasapi 2.2.1 and Nefarius.ViGEm.Client 1.21.256.
 
 ```powershell
 dotnet restore DeskHaptics.slnx
 dotnet build DeskHaptics.slnx --no-restore
 dotnet run --project Checks --no-build
 dotnet run --project DeskHaptics --no-build
+dotnet publish DeskHaptics/DeskHaptics.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:EnableCompressionInSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -o dist
 ```
 
 The checks generate samples in memory and simulate endpoint notifications. Add `-- --devices` to the Checks command to enumerate active outputs or `-- --window` to open and close the GUI without playback.
+
+Optional hardware tests include `-- --live-silent <path-to-export.json>` for four seconds of headphone loopback with silent Sony buffers at the current volume, and `-- --pad` for an XInput feedback check with ViGEmBus installed and physical controllers disconnected. The second test reports the missing driver when unavailable. The driver is separate from the build. If the original installer is available under `Drivers` beside the executable, the app verifies its SHA-256 digest before opening it on request.
 
 For an optional hardware check, close other audio on the Sony and set its Windows volume to 65%. Run `dotnet run --project Checks --no-build -- --verify-transition`. This uses the same WPF and audio threads as calibration. It sets the Sony to 70%, streams ten seconds of silence, then checks that the original 65% was restored.
 
@@ -58,4 +78,4 @@ The analyzer reports sample timing on stderr. It uses seconds 2–8 of the basel
 
 ## Status
 
-Calibration prototype. Physical routing, disconnect behavior, Bluetooth latency, sensor sampling and desk response require local verification. Reactive playback and profile selection depend on validated measurements.
+Measurements reflect a specific desk, speaker placement and mixer level. Repeat calibration after changing placement. The app scales a measured tone response to the live signal. Verify physical strength and game timing locally.

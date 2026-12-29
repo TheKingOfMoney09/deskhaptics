@@ -3,6 +3,71 @@ using NAudio.CoreAudioApi;
 using System.Text.Json;
 using System.Diagnostics;
 
+if (args is ["--live-window", var folderPath])
+{
+    var thread = new Thread(() =>
+    {
+        var app = new App();
+        var window = new LiveWindow { ShowInTaskbar = false, ShowActivated = false, Left = -3000,
+            WindowStartupLocation = System.Windows.WindowStartupLocation.Manual };
+        window.Show();
+        var view = (System.Windows.FrameworkElement)window.Content;
+        foreach (var mode in new[] { "Sound", "Controller" })
+        {
+            ((System.Windows.Controls.RadioButton)window.FindName(mode)).IsChecked = true;
+            window.UpdateLayout();
+            var image = new System.Windows.Media.Imaging.RenderTargetBitmap((int)view.ActualWidth, (int)view.ActualHeight,
+                96, 96, System.Windows.Media.PixelFormats.Pbgra32);
+            image.Render(view);
+            var png = new System.Windows.Media.Imaging.PngBitmapEncoder();
+            png.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(image));
+            using var file = File.Create(Path.Combine(folderPath, mode + ".png"));
+            png.Save(file);
+        }
+        window.Close();
+        app.Shutdown();
+    });
+    thread.SetApartmentState(ApartmentState.STA);
+    thread.Start();
+    thread.Join();
+    return;
+}
+
+if (args is ["--live-silent", var logPath])
+{
+    var devices = Audio.List();
+    var profile = DeskProfile.Discover(devices);
+    var imported = DeskProfile.Load(logPath, devices);
+    foreach (var row in imported.Rows)
+        Check(row.Response.SequenceEqual(profile.Rows.Single(r => r.Volume == row.Volume).Response), "Supplied log matches grid");
+    Console.WriteLine($"{profile.Rows.Length * 51} measured points, {imported.Rows.Length * 51} from export.");
+    foreach (var row in profile.Rows)
+        Console.WriteLine($"{row.Volume}% · body {row.BodyHz} Hz · detail {row.DetailHz} Hz · peak {row.Peak:F4}");
+    var headphones = devices.First(d => d.Name.StartsWith("Headphone", StringComparison.OrdinalIgnoreCase));
+    int before = Audio.ReadVolume(profile.Speaker);
+    var route = new LiveRoute(LiveMode.Sound, headphones, profile, profile.Rows.First());
+    using var cancel = new CancellationTokenSource(TimeSpan.FromSeconds(4));
+    int reports = 0;
+    try
+    {
+        LiveEngine.Run(route, new LiveControls(), cancel, meters =>
+        {
+            Check(meters.Output == 0 && meters.Volume == before, "No speaker signal or Windows volume change");
+            reports++;
+        }, silentCheck: true);
+    }
+    catch (OperationCanceledException) when (cancel.IsCancellationRequested) { }
+    Check(reports > 20 && Audio.ReadVolume(profile.Speaker) == before, "Live silent hardware check");
+    Console.WriteLine($"Loopback and silent Sony playback OK · {reports} meter updates · volume unchanged at {before}%.");
+    return;
+}
+
+if (args is ["--pad"])
+{
+    PadCheck.Run();
+    return;
+}
+
 if (args is ["--phone", var address])
 {
     using var phone = new Phyphox(address);
@@ -236,6 +301,7 @@ sensor.Accept(initial, Stopwatch.GetTimestamp());
 sensor.Accept(data, Stopwatch.GetTimestamp() - Stopwatch.Frequency * 2);
 Check(!sensor.Ready, "Stale phone data cannot enable playback");
 Console.WriteLine("Phone checks passed.");
+LiveChecks.Run();
 var grid = new CalibrationGrid(target, -18);
 var firstPass = grid.Plan();
 Check(firstPass.Length == 8 * 52, "Eight rows plus baselines");
