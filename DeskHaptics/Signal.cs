@@ -13,8 +13,8 @@ public record Trial(int Hz, int Db, bool Baseline = false, bool Preview = false)
 
     public void Validate()
     {
-        if (Hz is < 60 or > 81 || Db is < -60 or > Limit)
-            throw new ArgumentOutOfRangeException(nameof(Trial), "Use 60–81 Hz and −60 to −6 dBFS.");
+        if (Hz is < 60 or > 85 || Db is < -60 or > Limit)
+            throw new ArgumentOutOfRangeException(nameof(Trial), "Use 60–85 Hz and −60 to −6 dBFS.");
     }
 }
 

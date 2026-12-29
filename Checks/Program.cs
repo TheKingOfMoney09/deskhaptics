@@ -29,13 +29,7 @@ if (args.Contains("--devices"))
         using var device = devices.GetDevice(endpoint.Id);
         var volume = device.AudioEndpointVolume;
         Console.WriteLine($"{endpoint.Name} · {volume.MasterVolumeLevelScalar:P0} · muted: {volume.Mute}");
-        var sessions = device.AudioSessionManager.Sessions;
-        for (int i = 0; i < sessions.Count; i++)
-        {
-            using var session = sessions[i];
-            if (!session.GetSessionIdentifier.Contains("DeskHaptics", StringComparison.OrdinalIgnoreCase)) continue;
-            Console.WriteLine($"DeskHaptics · {session.SimpleAudioVolume.Volume:P0} · muted: {session.SimpleAudioVolume.Mute}");
-        }
+        Check(Audio.ReadVolume(endpoint) == (int)Math.Round(volume.MasterVolumeLevelScalar * 100), "Endpoint volume");
     }
     return;
 }
@@ -70,7 +64,7 @@ foreach (int channels in new[] { 1, 2, 6 })
 var silence = new Signal(new Trial(60, -36, true), 48000, 1);
 var baseline = new float[480000];
 Check(silence.Fill(baseline) == baseline.Length && baseline.All(x => x == 0), "Baseline");
-foreach (var invalid in new[] { new Trial(59, -36), new Trial(82, -36), new Trial(60, -5), new Trial(60, -61) })
+foreach (var invalid in new[] { new Trial(59, -36), new Trial(86, -36), new Trial(60, -5), new Trial(60, -61) })
 {
     try { invalid.Validate(); throw new Exception("Invalid settings accepted"); }
     catch (ArgumentOutOfRangeException) { }

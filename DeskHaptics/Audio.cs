@@ -70,7 +70,18 @@ public sealed class Audio : IMMNotificationClient, IDisposable
         throw new InvalidOperationException("Selected endpoint unavailable.");
     }
 
-    public void Play(Trial? trial, Action<string> format, Action<string>? progress = null)
+    public static int ReadVolume(Endpoint target)
+    {
+        using var devices = new MMDeviceEnumerator();
+        using var device = devices.GetDevice(target.Id);
+        if (device.State != DeviceState.Active) throw new InvalidOperationException("Selected output unavailable.");
+        return Percent(device.AudioEndpointVolume.MasterVolumeLevelScalar);
+    }
+
+    static int Percent(float scalar) => (int)Math.Round(scalar * 100);
+
+    public void Play(Trial? trial, Action<string> format, Action<string>? progress = null,
+        Action<int, int>? levels = null, int? expectedVolume = null)
     {
         var token = stop.Token;
         token.ThrowIfCancellationRequested();
@@ -83,7 +94,13 @@ public sealed class Audio : IMMNotificationClient, IDisposable
         client.Initialize(AudioClientShareMode.Shared, AudioClientStreamFlags.None, 400000, 0, wave, Guid.Empty);
         format($"{wave.SampleRate} Hz, {wave.Channels} ch, float32 shared");
         var volume = device.AudioEndpointVolume;
-        var session = device.AudioSessionManager.SimpleAudioVolume;
+        var session = device.AudioSessionManager.SimpleAudioVolume
+            ?? throw new InvalidOperationException("Windows could not read the app's audio session.");
+        int windows = Percent(volume.MasterVolumeLevelScalar);
+        int app = Percent(session.Volume);
+        levels?.Invoke(windows, app);
+        if (expectedVolume != null && windows != expectedVolume)
+            throw new InvalidOperationException($"Sony volume changed to {windows}%. Refresh the map before testing.");
         if (volume.Mute || volume.MasterVolumeLevelScalar == 0 || session.Mute || session.Volume == 0)
             throw new InvalidOperationException("The selected output or DeskHaptics is muted in Windows Volume Mixer.");
         int capacity = client.BufferSize;
@@ -93,11 +110,19 @@ public sealed class Audio : IMMNotificationClient, IDisposable
         var render = client.AudioRenderClient;
         bool started = false;
         string? previousStage = null;
+        long lastCheck = Environment.TickCount64;
         try
         {
             while (true)
             {
                 token.ThrowIfCancellationRequested();
+                if (Environment.TickCount64 - lastCheck >= 100)
+                {
+                    lastCheck = Environment.TickCount64;
+                    if (volume.Mute || session.Mute || Percent(volume.MasterVolumeLevelScalar) != windows ||
+                        Percent(session.Volume) != app)
+                        throw new InvalidOperationException("Volume changed during the trial. Test stopped.");
+                }
                 if (device.State != DeviceState.Active || (source != null && source.State != DeviceState.Active))
                     throw new InvalidOperationException("Audio device lost.");
                 int padding = client.CurrentPadding;

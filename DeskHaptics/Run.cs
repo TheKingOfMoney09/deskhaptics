@@ -6,6 +6,7 @@ namespace DeskHaptics;
 
 public sealed class Run(Endpoint target, Endpoint? primary, string notes)
 {
+    public Endpoint Target => target;
     public Guid Id { get; } = Guid.NewGuid();
     public string Folder { get; } = Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "DeskHaptics", "Runs");
@@ -17,6 +18,9 @@ public sealed class Run(Endpoint target, Endpoint? primary, string notes)
         public Guid Id { get; } = Guid.NewGuid();
         public Trial Trial { get; } = trial;
         public string? Format { get; set; }
+        public int? WindowsVolume { get; set; }
+        public int? AppVolume { get; set; }
+        public string? Response { get; set; }
         public string Observation { get; set; } = "";
         public DateTimeOffset StartUtc { get; } = DateTimeOffset.UtcNow;
         public long StartTicks { get; } = Stopwatch.GetTimestamp();

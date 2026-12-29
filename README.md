@@ -24,7 +24,8 @@ If the low tone seems silent, arm the speaker and use **Check sound** before rec
 3. Use Arm → Single test for a 2-second preview. Start at 65 Hz and −18 dBFS (12.6% digital peak). If weak and clean, manually try −12 dBFS (25.1%) and then −6 dBFS (50.1% maximum). Recheck the setup and rearm for each test. The initial sequence follows the sliders until edited. Start the sequence at a confirmed level for 10 seconds of silence, then a tone with 0.5 s ramps, 3 s steady and 4 s rest. Physical sound and vibration depend on volume, placement and hardware. The analyzer skips previews.
 4. Press Esc or Stop now for distortion, movement, overheating or discomfort. Bluetooth may retain buffered audio briefly. Pause interrupts the current trial and keeps remaining trials for manual rearming. Each completed or interrupted run disarms. Refresh and reselect after a disconnect.
 5. Record observations and export the phone's timestamped x/y/z acceleration as CSV. Keep the matching JSON log from Export log or `%LOCALAPPDATA%\DeskHaptics\Runs`. Keep both private. Log timestamps describe software events and include setup and buffering delays.
-6. Only after checking the first test, use Load sweep at a confirmed level. It starts with a baseline and tests 60, 65, 70, 75, 81 and 65 Hz. Verify each setting with a supervised single test before a batch. Keep placement and volume fixed. Check sampling rate before interpreting spectra. Resolving 81 Hz requires more than 162 samples/s and sufficiently regular timing.
+6. For the response map, manually set the Sony's Windows volume to 60% and keep the digital peak fixed. The app allows 1–90% and stops a run if either volume changes. Click a frequency in the active row and use Single test. Rate the response after each test. A movement or distortion rating blocks that exact setting for the session. Repeat at a different Windows volume only after checking stability. The grid shows the latest rating and repeat count for this session. Ratings are saved in individual logs.
+7. In Sequence editor, Load checked sweep uses only the rated, completed points at the current endpoint, volume and digital peak. It starts with a baseline and repeats the first frequency at the end. Use a separate recording per row. Verify placement and levels before running a batch. Resolving 85 Hz requires more than 170 samples/s and sufficiently regular timing.
 
 ## Analyze a recording
 
@@ -35,7 +36,7 @@ dotnet run --project Analyze --no-build -- local-data/acceleration.csv local-dat
 pwsh -NoProfile -File Checks/Analyze.ps1
 ```
 
-The analyzer reports sample timing on stderr. It uses seconds 2–8 of the baseline and 1–3 of each tone, with independent axis mean removal. Output includes axis and combined RMS, combined peak and the latest baseline RMS. The tone columns estimate RMS at the commanded frequency using a Hann-weighted projection. They require a median rate above 162 Hz and all intervals within 20% of the median. Sensor filtering, clipping, timing offsets and Bluetooth lag still require review. The script tests synthetic data against the Debug build.
+The analyzer reports sample timing on stderr. It uses seconds 2–8 of the baseline and 1–3 of each tone, with independent axis mean removal. Output includes Windows and app volume, axis and combined RMS, combined peak and the latest baseline RMS. The above-baseline estimate subtracts baseline power assuming uncorrelated noise. The tone columns estimate RMS at the commanded frequency using a Hann-weighted projection. They require a median rate above 170 Hz and all intervals within 20% of the median. Sensor filtering, clipping, timing offsets and Bluetooth lag still require review. The script tests synthetic data against the Debug build.
 
 ## Status
 

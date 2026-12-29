@@ -1,6 +1,9 @@
 using System.IO;
 using System.Windows;
 using System.Windows.Input;
+using System.Windows.Controls;
+using System.Windows.Media;
+using System.Windows.Threading;
 using Microsoft.Win32;
 
 namespace DeskHaptics;
@@ -14,6 +17,11 @@ public partial class MainWindow : Window
     CancellationTokenSource? stop;
     Run? log;
     string reason = "";
+    int? volume;
+    int? armedVolume;
+    readonly DispatcherTimer volumeTimer = new() { Interval = TimeSpan.FromSeconds(1) };
+    readonly Dictionary<(string Device, int Volume, int Hz, int Db), List<Run.Entry>> responses = [];
+    static readonly int[] frequencies = [65, 70, 74, 76, 78, 80, 82, 85];
 
     public MainWindow()
     {
@@ -26,6 +34,15 @@ public partial class MainWindow : Window
         Db.ValueChanged += (_, _) => UpdateTone();
         UpdateTone();
         Refresh(this, new RoutedEventArgs());
+        Target.SelectionChanged += (_, _) =>
+        {
+            volume = null;
+            ReadVolume();
+            DrawMap();
+        };
+        volumeTimer.Tick += (_, _) => ReadVolume();
+        volumeTimer.Start();
+        Closed += (_, _) => volumeTimer.Stop();
         SystemEvents.PowerModeChanged += PowerChanged;
         Closed += (_, _) => SystemEvents.PowerModeChanged -= PowerChanged;
         PreviewKeyDown += (_, e) =>
@@ -70,7 +87,12 @@ public partial class MainWindow : Window
         Arm.IsEnabled = !running;
         RouteCheck.IsEnabled = Single.IsEnabled = Start.IsEnabled = armed && !running;
         Emergency.IsEnabled = armed || running;
-        Pause.IsEnabled = Cancel.IsEnabled = running;
+        Pause.IsEnabled = running && log?.Entries.LastOrDefault()?.Trial.Preview == false;
+        Cancel.IsEnabled = running;
+        SwitchView.IsEnabled = !running && !armed;
+        Ratings.IsEnabled = !running && !armed && log?.Target == Target.SelectedItem as Endpoint &&
+            log?.Entries.LastOrDefault() is
+            { Trial.Preview: true, WindowsVolume: not null };
         Export.IsEnabled = !running && log != null;
         Status.Text = running ? "Calibrating" : armed ? "Armed" : "Disarmed";
         if (!armed) Ready.IsChecked = false;
@@ -88,9 +110,98 @@ public partial class MainWindow : Window
             Current.Text = "Select a separate Sony output and confirm the physical setup.";
             return;
         }
+        ReadVolume();
+        if (volume is null or > 90 or 0)
+        {
+            Current.Text = "Set the Sony volume in Windows to 1–90% before arming. Start around 60%.";
+            return;
+        }
+        armedVolume = volume;
         armed = true;
         Controls();
-        Current.Text = target.ToString();
+        Current.Text = $"{target.Name} · Windows {volume}% · {Tone().Label}";
+    }
+
+    void ReadVolume()
+    {
+        int? current = null;
+        try
+        {
+            if (Target.SelectedItem is Endpoint target) current = Audio.ReadVolume(target);
+        }
+        catch (Exception ex) { Current.Text = ex.Message; }
+        if (current == volume) return;
+        volume = current;
+        if (armed) Halt("Output or volume changed. Check the setup and rearm.");
+        DrawMap();
+    }
+
+    void ToggleView(object sender, RoutedEventArgs e)
+    {
+        bool showMap = Map.Visibility != Visibility.Visible;
+        Map.Visibility = showMap ? Visibility.Visible : Visibility.Collapsed;
+        Editor.Visibility = showMap ? Visibility.Collapsed : Visibility.Visible;
+        SwitchView.Content = showMap ? "Sequence editor" : "Response map";
+    }
+
+    void DrawMap()
+    {
+        VolumeLabel.Text = volume switch
+        {
+            null => "Choose the Sony to read its Windows volume.",
+            > 90 => $"Windows {volume}% · Lower to 90% or less before arming.",
+            _ => $"Windows {volume}% · digital peak {Db.Value:0} dBFS"
+        };
+        GridCells.Children.Clear();
+        GridCells.Children.Add(new TextBlock { Text = "Windows" });
+        foreach (int hz in frequencies)
+            GridCells.Children.Add(new TextBlock { Text = $"{hz} Hz", TextAlignment = TextAlignment.Center });
+        var rows = new SortedSet<int> { 50, 60, 65, 70, 75, 80, 85, 90 };
+        string device = (Target.SelectedItem as Endpoint)?.Id ?? "";
+        foreach (var point in responses.Keys)
+            if (point.Device == device) rows.Add(point.Volume);
+        if (volume is > 0 and <= 90) rows.Add(volume.Value);
+        foreach (int row in rows)
+        {
+            bool active = row == volume;
+            GridCells.Children.Add(new TextBlock
+            {
+                Text = $"{row}%", VerticalAlignment = VerticalAlignment.Center,
+                FontWeight = active ? FontWeights.Bold : FontWeights.Normal
+            });
+            foreach (int hz in frequencies)
+            {
+                responses.TryGetValue((device, row, hz, (int)Db.Value), out var entries);
+                var response = entries?.LastOrDefault()?.Response;
+                bool unsafePoint = entries?.Any(x => x.Response == "Movement / distortion") == true;
+                string text = unsafePoint ? "Stop" : response ?? "·";
+                if (entries?.Count > 1) text += $" ×{entries.Count}";
+                var cell = new Button
+                {
+                    Content = text, Margin = new Thickness(2), Padding = new Thickness(2, 5, 2, 5),
+                    IsEnabled = active && !unsafePoint && stop == null,
+                    Background = unsafePoint ? Brushes.LightPink : response != null ? Brushes.PaleTurquoise :
+                        active ? Brushes.LightBlue : Brushes.White,
+                    BorderThickness = new Thickness(active && Hz.Value == hz ? 2 : 0),
+                    BorderBrush = Brushes.Teal, ToolTip = $"{row}% · {hz} Hz · {Db.Value} dBFS"
+                };
+                cell.Click += (_, _) => Hz.Value = hz;
+                GridCells.Children.Add(cell);
+            }
+        }
+    }
+
+    void Rate(object sender, RoutedEventArgs e)
+    {
+        if (log?.Entries.LastOrDefault() is not { WindowsVolume: int percent } entry) return;
+        entry.Response = (string)((Button)sender).Content;
+        var key = (log.Target.Id, percent, entry.Trial.Hz, entry.Trial.Db);
+        if (!responses.TryGetValue(key, out var entries)) responses[key] = entries = [];
+        if (!entries.Contains(entry)) entries.Add(entry);
+        RatingLabel.Text = $"{percent}% · {entry.Trial.Hz} Hz · {entry.Trial.Db} dBFS · {entry.Response}";
+        try { log.Save(); }
+        catch (Exception ex) { Current.Text = ex.Message; }
+        DrawMap();
     }
 
     Trial Tone() => new((int)Hz.Value, (int)Db.Value);
@@ -99,6 +210,7 @@ public partial class MainWindow : Window
         var tone = Tone();
         Level.Text = $"{tone.Db} dBFS · {tone.Peak:P1} peak";
         if (!edited) Queue.Items[1] = tone;
+        DrawMap();
     }
 
     void Add(object sender, RoutedEventArgs e)
@@ -120,10 +232,20 @@ public partial class MainWindow : Window
     }
     void Sweep(object sender, RoutedEventArgs e)
     {
+        if (Target.SelectedItem is not Endpoint target || volume is not int percent) return;
+        var checkedHz = frequencies.Where(hz =>
+            responses.TryGetValue((target.Id, percent, hz, (int)Db.Value), out var entries) &&
+            entries.All(x => x.Status == "Completed" && x.Response is "None" or "Weak" or "Clear" or "Strong")).ToArray();
+        if (checkedHz.Length == 0)
+        {
+            Current.Text = "Rate a single test at this volume and digital peak before loading a sweep.";
+            return;
+        }
         Queue.Items.Clear();
         AddBaseline(sender, e);
-        foreach (int hz in new[] { 60, 65, 70, 75, 81, 65 })
+        foreach (int hz in checkedHz.Append(checkedHz[0]))
             Queue.Items.Add(Tone() with { Hz = hz });
+        Current.Text = $"Loaded {checkedHz.Length} checked frequencies at Windows {percent}% · {Db.Value} dBFS.";
     }
 
     void Stop(object sender, RoutedEventArgs e) => Halt("Stopped by user");
@@ -159,7 +281,7 @@ public partial class MainWindow : Window
         try
         {
             using var audio = new Audio(target, Primary.SelectedItem as Endpoint, cancellation);
-            await Task.Run(() => audio.Play(null, _ => { }, ((IProgress<string>)progress).Report));
+            await Task.Run(() => audio.Play(null, _ => { }, ((IProgress<string>)progress).Report, expectedVolume: armedVolume));
             cancellation.Token.ThrowIfCancellationRequested();
             reason = "Check finished. Which tones did you hear on the speaker? 440 Hz, 81 Hz, 65 Hz.";
         }
@@ -187,8 +309,14 @@ public partial class MainWindow : Window
             return;
         }
         var primary = Primary.SelectedItem as Endpoint;
+        if (trials.Any(t => !t.Baseline && responses.TryGetValue((target.Id, armedVolume!.Value, t.Hz, t.Db), out var list)
+            && list.Any(x => x.Response == "Movement / distortion")))
+        {
+            Halt("This setting caused movement or distortion. Choose a lower volume.");
+            return;
+        }
         if (trials.Length > 1 && MessageBox.Show(
-            $"Run {trials.Length} trials on {target.Name}? Confirm every tone level has been checked and phyphox is recording.",
+            $"Run {trials.Length} trials on {target.Name} at Windows {armedVolume}%? Confirm every tone level has been checked and phyphox is recording.",
             "Confirm sequence", MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) != MessageBoxResult.Yes)
             return;
         if (!armed) return;
@@ -208,11 +336,14 @@ public partial class MainWindow : Window
                 Observation.Clear();
                 var entry = new Run.Entry(trial);
                 log.Entries.Add(entry);
+                Controls();
                 Current.Text = $"{index + 1}/{trials.Length} · {entry.Id} · {trial.Label} · {trial.Duration} s";
                 log.Save();
                 try
                 {
-                    await Task.Run(() => audio.Play(trial, format => entry.Format = format));
+                    await Task.Run(() => audio.Play(trial, format => entry.Format = format,
+                        levels: (windows, app) => { entry.WindowsVolume = windows; entry.AppVolume = app; },
+                        expectedVolume: armedVolume));
                     cancellation.Token.ThrowIfCancellationRequested();
                     entry.Status = "Completed";
                     index++;
@@ -229,7 +360,7 @@ public partial class MainWindow : Window
                     log.Save();
                 }
             }
-            reason = "Completed";
+            reason = trials[0].Preview ? "Single test finished. Rate the desk response below." : "Completed";
         }
         catch (Exception ex)
         {
@@ -239,6 +370,8 @@ public partial class MainWindow : Window
         finally
         {
             stop = null;
+            if (trials[0].Preview && log.Entries.LastOrDefault() is { } last)
+                RatingLabel.Text = $"{last.WindowsVolume}% · {last.Trial.Hz} Hz · {last.Trial.Db} dBFS · Rate this test";
             if (paused && !trials[0].Preview)
             {
                 edited = true;

@@ -25,11 +25,11 @@ try
     double median = intervals[intervals.Length / 2];
     double rate = 1 / median;
     double p95 = intervals[(int)(intervals.Length * 0.95)];
-    bool spectral = rate > 162 && intervals[0] >= median * 0.8 && intervals[^1] <= median * 1.2;
+    bool spectral = rate > 170.000001 && intervals[0] >= median * 0.8 && intervals[^1] <= median * 1.2;
     Console.Error.WriteLine($"{samples.Count} samples, {rate:F2} Hz, interval median {median:F6} s, p95 {p95:F6} s, max {intervals[^1]:F6} s");
     Console.Error.WriteLine(spectral ? "Timing gate passed. Sensor bandwidth still requires verification." :
         "Spectra withheld. Low rate or irregular timing may also bias RMS.");
-    Console.WriteLine("trial_id,kind,hz,dbfs,center_s,count,rms_x,rms_y,rms_z,rms_combined,peak_combined,baseline_rms,tone_x,tone_y,tone_z");
+    Console.WriteLine("trial_id,kind,hz,dbfs,center_s,count,rms_x,rms_y,rms_z,rms_combined,peak_combined,baseline_rms,tone_x,tone_y,tone_z,windows_pct,app_pct,above_baseline_rms");
     double? noise = null;
     long previousEnd = start;
     foreach (var item in entries)
@@ -46,7 +46,7 @@ try
         bool baseline = trial.GetProperty("Baseline").GetBoolean();
         int hz = trial.GetProperty("Hz").GetInt32();
         int db = trial.GetProperty("Db").GetInt32();
-        if (begin < previousEnd || end <= begin || hz is < 60 or > 81 || db is < -60 or > -6)
+        if (begin < previousEnd || end <= begin || hz is < 60 or > 85 || db is < -60 or > -6)
             throw new InvalidDataException("Overlapping or invalid trial.");
         previousEnd = end;
         if (trial.TryGetProperty("Preview", out var preview) && preview.GetBoolean())
@@ -94,7 +94,10 @@ try
         var axes = power.Select(p => Math.Sqrt(p / window.Length));
         var tone = real.Zip(imaginary, (x, y) => Math.Sqrt(2) * double.Hypot(x, y) / weightSum);
         string bands = spectral && !baseline ? string.Join(',', tone) : ",,";
-        Console.WriteLine($"{id},{(baseline ? "baseline" : "tone")},{(baseline ? null : hz)},{(baseline ? null : db)},{center},{window.Length},{string.Join(',', axes)},{rms},{peak},{noise},{bands}");
+        int? windows = item.TryGetProperty("WindowsVolume", out var w) && w.ValueKind == JsonValueKind.Number ? w.GetInt32() : null;
+        int? app = item.TryGetProperty("AppVolume", out var a) && a.ValueKind == JsonValueKind.Number ? a.GetInt32() : null;
+        double? adjusted = !baseline && noise.HasValue ? Math.Sqrt(Math.Max(0, rms * rms - noise.Value * noise.Value)) : null;
+        Console.WriteLine($"{id},{(baseline ? "baseline" : "tone")},{(baseline ? null : hz)},{(baseline ? null : db)},{center},{window.Length},{string.Join(',', axes)},{rms},{peak},{noise},{bands},{windows},{app},{adjusted}");
     }
     return 0;
 }
