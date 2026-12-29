@@ -80,38 +80,54 @@ public sealed class Audio : IMMNotificationClient, IDisposable
 
     static int Percent(float scalar) => (int)Math.Round(scalar * 100);
 
+    public static bool MatchesSweepVolume(int requested, int measured) =>
+        measured <= 95 && Math.Abs(requested - measured) <= 1;
+
     public sealed class SweepVolume : IDisposable
     {
         readonly MMDevice device;
         readonly float original;
-        float current;
+        int current;
         bool changed;
 
         public SweepVolume(Audio owner, int expected)
         {
             device = owner.Open(owner.target);
-            original = current = device.AudioEndpointVolume.MasterVolumeLevelScalar;
-            if (Percent(original) != expected || device.AudioEndpointVolume.Mute)
+            original = device.AudioEndpointVolume.MasterVolumeLevelScalar;
+            current = Percent(original);
+            if (current != expected || device.AudioEndpointVolume.Mute)
             {
                 device.Dispose();
                 throw new InvalidOperationException("Check the Sony volume and rearm.");
             }
         }
 
-        public void Set(int percent)
+        public int Set(int percent, CancellationToken token)
         {
             if (percent is < 60 or > 95 || percent % 5 != 0)
                 throw new ArgumentOutOfRangeException(nameof(percent));
             var volume = device.AudioEndpointVolume;
-            if (device.State != DeviceState.Active || volume.Mute || volume.MasterVolumeLevelScalar != current)
-                throw new InvalidOperationException("Speaker or volume changed. Sweep stopped.");
-            if (Percent(current) == percent) return;
-            current = percent / 100f;
+            if (device.State != DeviceState.Active) throw new InvalidOperationException("Sony disconnected.");
+            if (volume.Mute) throw new InvalidOperationException("Sony is muted.");
+            int before = Percent(volume.MasterVolumeLevelScalar);
+            if (!MatchesSweepVolume(current, before))
+                throw new InvalidOperationException($"Before {percent}% row, Sony reported {before}% instead of {current}%.");
+            if (before == percent) return current = before;
+            token.ThrowIfCancellationRequested();
             changed = true;
-            volume.MasterVolumeLevelScalar = current;
-            current = volume.MasterVolumeLevelScalar;
-            if (Percent(current) != percent)
-                throw new InvalidOperationException($"Sony could not set {percent}% exactly.");
+            current = percent;
+            volume.MasterVolumeLevelScalar = percent / 100f;
+            int measured = before;
+            for (int attempt = 0; attempt < 10; attempt++)
+            {
+                token.WaitHandle.WaitOne(100);
+                token.ThrowIfCancellationRequested();
+                measured = Percent(volume.MasterVolumeLevelScalar);
+                if (measured == percent) return measured;
+            }
+            if (!MatchesSweepVolume(percent, measured))
+                throw new InvalidOperationException($"Requested {percent}% but Sony reported {measured}% after settling.");
+            return measured;
         }
 
         public void Dispose()
@@ -119,7 +135,7 @@ public sealed class Audio : IMMNotificationClient, IDisposable
             using (device)
             {
                 if (changed && device.State == DeviceState.Active &&
-                    device.AudioEndpointVolume.MasterVolumeLevelScalar == current)
+                    MatchesSweepVolume(current, Percent(device.AudioEndpointVolume.MasterVolumeLevelScalar)))
                     device.AudioEndpointVolume.MasterVolumeLevelScalar = original;
             }
         }
@@ -146,8 +162,9 @@ public sealed class Audio : IMMNotificationClient, IDisposable
         int windows = Percent(volume.MasterVolumeLevelScalar);
         int app = Percent(session.Volume);
         levels?.Invoke(windows, app);
-        if (expectedVolume != null && windows != expectedVolume)
-            throw new InvalidOperationException($"Sony volume changed to {windows}%. Refresh the map before testing.");
+        if (expectedVolume != null && (trial?.SweepVolume != null
+            ? !MatchesSweepVolume(expectedVolume.Value, windows) : windows != expectedVolume))
+            throw new InvalidOperationException($"Expected {expectedVolume}% but Sony reported {windows}% at trial start.");
         if (volume.Mute || volume.MasterVolumeLevelScalar == 0 || session.Mute || session.Volume == 0)
             throw new InvalidOperationException("The selected output or DeskHaptics is muted in Windows Volume Mixer.");
         int capacity = client.BufferSize;
@@ -166,9 +183,11 @@ public sealed class Audio : IMMNotificationClient, IDisposable
                 if (Environment.TickCount64 - lastCheck >= 100)
                 {
                     lastCheck = Environment.TickCount64;
-                    if (volume.Mute || session.Mute || Percent(volume.MasterVolumeLevelScalar) != windows ||
-                        Percent(session.Volume) != app)
-                        throw new InvalidOperationException("Volume changed during the trial. Test stopped.");
+                    int actual = Percent(volume.MasterVolumeLevelScalar);
+                    if (volume.Mute || session.Mute) throw new InvalidOperationException("Output muted during trial.");
+                    if (Percent(session.Volume) != app) throw new InvalidOperationException("App mixer volume changed during trial.");
+                    if (trial?.SweepVolume is int setting ? !MatchesSweepVolume(setting, actual) : actual != windows)
+                        throw new InvalidOperationException($"Sony reported {actual}% during the {windows}% trial.");
                 }
                 if (device.State != DeviceState.Active || (source != null && source.State != DeviceState.Active))
                     throw new InvalidOperationException("Audio device lost.");

@@ -33,6 +33,23 @@ if (args.Contains("--window"))
     return;
 }
 
+if (args is ["--verify-transition"])
+{
+    var sony = Audio.List().Single(e => e.Name.Contains("SRS-XB12"));
+    using var cancellation = new CancellationTokenSource();
+    using var output = new Audio(sony, null, cancellation);
+    using (var volume = new Audio.SweepVolume(output, 65))
+    {
+        int actual = volume.Set(70, cancellation.Token);
+        Console.WriteLine($"Requested 70%, reported {actual}%.");
+        await Task.Delay(1200);
+        Check(Audio.MatchesSweepVolume(70, Audio.ReadVolume(sony)), "Settled volume");
+    }
+    Check(Audio.ReadVolume(sony) == 65, "Restore 65%");
+    Console.WriteLine("Restored 65%.");
+    return;
+}
+
 if (args.Contains("--devices"))
 {
     using var devices = new MMDeviceEnumerator();
@@ -135,6 +152,8 @@ try
 }
 catch (OperationCanceledException) { }
 Console.WriteLine("Endpoint checks passed.");
+Check(Audio.MatchesSweepVolume(65, 65) && Audio.MatchesSweepVolume(65, 66), "Bluetooth rounding");
+Check(!Audio.MatchesSweepVolume(65, 70) && !Audio.MatchesSweepVolume(95, 96), "Unrequested volume and ceiling");
 using var sensor = new Phyphox("192.168.1.20:8080");
 var initial = JsonSerializer.SerializeToElement(new
 {

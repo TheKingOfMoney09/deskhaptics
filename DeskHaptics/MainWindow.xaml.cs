@@ -52,10 +52,22 @@ public partial class MainWindow : Window
         volumeTimer.Start();
         Closed += (_, _) => volumeTimer.Stop();
         Closed += (_, _) => connection?.Cancel();
-        if (Environment.GetCommandLineArgs() is [_, "--phone", var address])
+        if (Environment.GetCommandLineArgs() is [_, "--phone", var address, ..])
         {
             Address.Text = address;
             Loaded += (_, e) => TogglePhone(this, e);
+        }
+        if (Environment.GetCommandLineArgs() is [_, "--phone", _, "--resume", var path])
+        {
+            try
+            {
+                var target = Target.Items.Cast<Endpoint>().Single(e => e.Name.Contains("SRS-XB12"));
+                grid = CalibrationGrid.Restore(path, target, (int)Db.Value);
+                Target.SelectedItem = target;
+                Current.Text = $"Restored {grid.Count} measurements. Resume at {grid.NextVolume}%.";
+                Controls();
+            }
+            catch (Exception ex) { Current.Text = ex.Message; }
         }
         SystemEvents.PowerModeChanged += PowerChanged;
         Closed += (_, _) => SystemEvents.PowerModeChanged -= PowerChanged;
@@ -541,8 +553,8 @@ public partial class MainWindow : Window
                     await WaitForPhone(cancellation.Token);
                     if (trial.Baseline)
                     {
-                        volumeControl!.Set(percent);
-                        volume = percent;
+                        volume = await Task.Run(() => volumeControl!.Set(percent, cancellation.Token));
+                        cancellation.Token.ThrowIfCancellationRequested();
                         DrawMap();
                     }
                     Current.Text = $"{grid!.Count}/408 · {percent}% · {trial.Label}";
@@ -615,8 +627,7 @@ public partial class MainWindow : Window
         }
         catch (Exception ex)
         {
-            reason = cancellation.IsCancellationRequested && reason.Length > 0 ? reason : log.Entries.LastOrDefault()?.Status ?? ex.Message;
-            if (reason is "Completed" or "Started") reason = ex.Message;
+            reason = cancellation.IsCancellationRequested && reason.Length > 0 ? reason : ex.Message;
         }
         finally
         {
