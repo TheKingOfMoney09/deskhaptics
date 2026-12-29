@@ -99,6 +99,7 @@
                     <StackPanel>
                         <DockPanel>
                             <Button DockPanel.Dock="Right" x:Name="ResultsButton" Content="Results CSV" Click="OpenResults" IsEnabled="False"/>
+                            <Button DockPanel.Dock="Right" x:Name="RestoreButton" Content="Load sweep" Click="LoadSweep"/>
                             <TextBlock Text="50–100 Hz · 1 Hz steps   /   60–95% · 5% steps" FontWeight="SemiBold" VerticalAlignment="Center"/>
                         </DockPanel>
                         <ProgressBar x:Name="GridProgress" Maximum="408" Height="6" Margin="0,10,0,6" Foreground="#007F74"/>

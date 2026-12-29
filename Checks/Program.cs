@@ -15,6 +15,15 @@ if (args is ["--phone", var address])
     return;
 }
 
+if (args is ["--verify-grid", var path])
+{
+    var saved = CalibrationGrid.Restore(path, Audio.List());
+    var remaining = saved.Plan();
+    Console.WriteLine($"{saved.Count} saved, {remaining.Count(t => !t.Baseline)} outstanding. {saved.Best()}");
+    if (remaining.Length > 0) Console.WriteLine($"Resume at {saved.NextVolume}% and {remaining[1].Hz} Hz.");
+    return;
+}
+
 if (args.Contains("--window"))
 {
     var thread = new Thread(() =>
@@ -35,18 +44,42 @@ if (args.Contains("--window"))
 
 if (args is ["--verify-transition"])
 {
-    var sony = Audio.List().Single(e => e.Name.Contains("SRS-XB12"));
-    using var cancellation = new CancellationTokenSource();
-    using var output = new Audio(sony, null, cancellation);
-    using (var volume = new Audio.SweepVolume(output, 65))
+    // Exercise the same WPF dispatcher -> worker boundary as the real sweep.
+    var thread = new Thread(() =>
     {
-        int actual = volume.Set(70, cancellation.Token);
-        Console.WriteLine($"Requested 70%, reported {actual}%.");
-        await Task.Delay(1200);
-        Check(Audio.MatchesSweepVolume(70, Audio.ReadVolume(sony)), "Settled volume");
-    }
-    Check(Audio.ReadVolume(sony) == 65, "Restore 65%");
-    Console.WriteLine("Restored 65%.");
+        var app = new App();
+        app.Startup += async (_, _) =>
+        {
+            try
+            {
+                var sony = Audio.List().Single(e => e.Name.Contains("SRS-XB12"));
+                using var cancellation = new CancellationTokenSource();
+                using var output = new Audio(sony, null, cancellation);
+                using (var volume = new Audio.SweepVolume(output, 65))
+                {
+                    int actual = await Task.Run(() => volume.Set(70, cancellation.Token));
+                    Console.WriteLine($"Requested 70%, reported {actual}%.");
+                    await Task.Delay(1200);
+                    Check(Audio.MatchesSweepVolume(70, Audio.ReadVolume(sony)), "Settled volume");
+                    var silence = new Trial(50, -18, Baseline: true, SweepVolume: 70);
+                    await Task.Run(() => output.Play(silence, Console.WriteLine, expectedVolume: 70));
+                    Console.WriteLine("Silent 70% baseline completed.");
+                }
+                Check(Audio.ReadVolume(sony) == 65, "Restore 65%");
+                Console.WriteLine("Restored 65%.");
+            }
+            catch (Exception ex)
+            {
+                Console.Error.WriteLine(ex);
+                Environment.ExitCode = 1;
+            }
+            finally { app.Shutdown(); }
+        };
+        app.Run();
+    });
+    thread.SetApartmentState(ApartmentState.STA);
+    thread.Start();
+    thread.Join();
     return;
 }
 
@@ -180,6 +213,28 @@ Check(result != null && Math.Abs(result.Rms - 0.2 / Math.Sqrt(2)) < 0.00001, "Ph
 Check(sensor.TrialReading(new Trial(65, -18), 3) == null, "Incomplete phone data");
 sensor.Accept(JsonSerializer.SerializeToElement(new { status = new { session = "test", measuring = false } }), Stopwatch.GetTimestamp());
 Check(!sensor.Ready && sensor.Live == null, "Phone paused");
+sensor.Accept(initial, Stopwatch.GetTimestamp());
+Check(!sensor.Ready, "Pre-pause samples are discarded");
+sensor.Accept(data, Stopwatch.GetTimestamp());
+Check(sensor.Live is { TimingOk: true }, "Fresh samples after phone resume");
+var restarted = JsonSerializer.SerializeToElement(new
+{
+    status = new { session = "restarted", measuring = true },
+    buffer = new { acc_time = new { buffer = new[] { 0.0 } } }
+});
+try
+{
+    sensor.Accept(restarted, Stopwatch.GetTimestamp());
+    throw new Exception("Mixed two phone experiments");
+}
+catch (Phyphox.ExperimentChangedException) { }
+sensor.Reset();
+sensor.Accept(restarted, Stopwatch.GetTimestamp());
+Check(!sensor.Ready && sensor.TrialReading(new Trial(65, -18), 0) == null, "Idle reconnect clears old data");
+sensor.Reset();
+sensor.Accept(initial, Stopwatch.GetTimestamp());
+sensor.Accept(data, Stopwatch.GetTimestamp() - Stopwatch.Frequency * 2);
+Check(!sensor.Ready, "Stale phone data cannot enable playback");
 Console.WriteLine("Phone checks passed.");
 var grid = new CalibrationGrid(target, -18);
 var firstPass = grid.Plan();
@@ -199,3 +254,63 @@ Check(grid.Count == 408 && grid.Plan().Length == 0, "Complete grid");
 grid.Results[(75, 78)] = 0.25;
 Check(grid.Best().Contains("78 Hz at 75%"), "Best combination");
 Console.WriteLine("Grid checks passed.");
+
+var folder = Directory.CreateTempSubdirectory("DeskHapticsChecks-");
+try
+{
+    // Interrupt twice, including one run with a rounded Windows volume.
+    var saved = new CalibrationGrid(target, -18);
+    var noise = new Reading(0.01, 0.02, 475, 2800, true);
+    foreach (int count in new[] { 102, 17, 289 })
+    {
+        var run = new Run(target, null, "") { Folder = folder.FullName };
+        var points = saved.Plan().Where(t => !t.Baseline).Take(count);
+        foreach (var trial in points)
+        {
+            run.Entries.Add(new Run.Entry(trial)
+            {
+                Status = "Completed", AdjustedRms = 0.02,
+                WindowsVolume = trial.SweepVolume == 70 ? 69 : trial.SweepVolume,
+                AppVolume = 100, Acceleration = new Reading(0.02236, 0.04, 475, 475, true)
+            });
+        }
+        run.Save();
+        foreach (var entry in run.Entries) saved.Add(run, entry, noise);
+        var restored = CalibrationGrid.Restore(saved.SummaryPath!, [target]);
+        Check(restored.Count == saved.Count && restored.Plan().SequenceEqual(saved.Plan()), "Multi-run grid restore");
+        if (count == 102)
+        {
+            Check(restored.NextVolume == 70 && restored.Plan()[1].Hz == 50, "Resume after 65%");
+            Check(restored.Plan().Count(t => !t.Baseline) == 306, "306 outstanding tones");
+        }
+        if (count == 17)
+        {
+            Check(restored.Results.ContainsKey((70, 50)) && restored.Readings.ContainsKey((69, 50)),
+                "Keep requested row and actual Windows volume");
+            Check(restored.Plan()[0].Baseline && restored.Plan()[1].Hz == 67, "Mid-row resume with baseline");
+        }
+        saved = restored;
+    }
+    Check(saved.Count == 408 && saved.Plan().Length == 0, "Restored full grid");
+    try
+    {
+        CalibrationGrid.Restore(saved.SummaryPath!, [primary]);
+        throw new Exception("Restored a grid to a same-name device");
+    }
+    catch (InvalidDataException) { }
+    var changed = File.ReadAllLines(saved.SummaryPath!);
+    changed[1] = changed[1].Replace("60,50,-18,", "60,51,-18,");
+    File.WriteAllLines(saved.SummaryPath!, changed);
+    try
+    {
+        CalibrationGrid.Restore(saved.SummaryPath!, [target]);
+        throw new Exception("Accepted a grid row inconsistent with its run");
+    }
+    catch (InvalidDataException) { }
+    Console.WriteLine("Repeated sweep recovery checks passed.");
+}
+finally
+{
+    foreach (var file in folder.EnumerateFiles()) file.Delete();
+    folder.Delete();
+}

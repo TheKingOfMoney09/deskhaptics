@@ -1,6 +1,6 @@
 # DeskHaptics
 
-Experimental Windows 11 desk vibration calibration for a dedicated Bluetooth speaker. The first milestone measures desk acceleration with a phone. Playback uses a single explicitly selected WASAPI shared-mode endpoint. The app starts disarmed. It leaves Windows routing and volume alone.
+Experimental Windows 11 desk vibration calibration for a dedicated Bluetooth speaker. A phone measures desk acceleration. Playback uses a single explicitly selected WASAPI shared-mode endpoint. The app starts disarmed and leaves Windows routing unchanged. Only automatic calibration adjusts the selected speaker's Windows volume.
 
 ## Build and launch
 
@@ -15,6 +15,8 @@ dotnet run --project DeskHaptics --no-build
 
 The checks generate samples in memory and simulate endpoint notifications. Add `-- --devices` to the Checks command to enumerate active outputs or `-- --window` to open and close the GUI without playback.
 
+For an optional hardware check, close other audio on the Sony and set its Windows volume to 65%. Run `dotnet run --project Checks --no-build -- --verify-transition`. This uses the same WPF and audio threads as calibration. It sets the Sony to 70%, streams ten seconds of silence, then checks that the original 65% was restored.
+
 ## Live phone connection
 
 Connect both devices to the same trusted Wi-Fi network. In phyphox open **Acceleration with g**, select **⋮ → Allow remote access**, and press Play. Enter the phone's Wi-Fi IPv4 address and port in DeskHaptics and click Connect. Keep the experiment in the foreground. Disconnect and disable remote access when finished. The app reads the [phyphox remote interface](https://phyphox.org/docs/remote-interface/) without controlling recording or sending data to a cloud service.
@@ -25,7 +27,9 @@ The meter uses the last 0.75 seconds of phone data and removes the mean of each 
 
 Start phyphox and connect the Galaxy. Select the Sony SRS-XB12, check the physical setup, and arm at a Windows volume of 90% or below. Set the digital peak to −18 dBFS or lower. Use **Auto sweep** while present at the desk. The app changes only the selected Sony's Windows volume. It tries to restore the initial volume on completion or cancellation if the endpoint is still present and the volume has not been changed externally. Check the speaker setting after a disconnect.
 
-The sweep covers 50–100 Hz in 1 Hz steps and Windows volume 60–95% in 5-point steps. Each row has 10 seconds of silence followed by 51 three-second tones with one second of rest. One start schedules all 408 points in about 29 minutes. Secure the speaker against sliding before starting. During a brief Wi-Fi interruption playback pauses for up to 30 seconds and retries the interrupted point up to twice if the same experiment recovers. A paused or changed experiment stops the run. Pause and rearm to resume within the current session. A new baseline is recorded for the interrupted row. Press Esc for movement, unwanted noise or discomfort. Automatic stop thresholds of 0.6 m/s² RMS or 1.5 m/s² peak are provisional. A phone cannot reliably detect speaker movement.
+The sweep covers 50–100 Hz in 1 Hz steps and Windows volume 60–95% in 5-point steps. Each row has 10 seconds of silence followed by 51 three-second tones with one second of rest. One start schedules all 408 points in about 29 minutes. Secure the speaker against sliding before starting. During a brief Wi-Fi interruption playback pauses for up to 30 seconds and retries the interrupted point up to twice if the same experiment recovers. A paused or changed experiment stops the run. Press Esc for movement, unwanted noise or discomfort. Automatic stop thresholds of 0.6 m/s² RMS or 1.5 m/s² peak are provisional. A phone cannot reliably detect speaker movement.
+
+To pick up after closing the app, connect the original speaker and click **Load sweep**. Choose the original `*-grid.csv` in `%LOCALAPPDATA%\DeskHaptics\Runs`. Keep the JSON logs beside it, including logs created by later resumes. Check the restored count, placement, and digital peak. Once the live phone meter is back, confirm the setup, click **Arm → Resume sweep**, and accept the prompt. The app takes a new baseline for each remaining row and plays only missing points. When resuming in the same window, skip **Load sweep**.
 
 Each completed trial saves its phone samples in a local CSV beside the JSON run log. **Results CSV** exports the grid summary. The heatmap uses the central second of each tone. It ranks the estimated RMS above the row baseline by subtracting baseline power, assuming uncorrelated noise. The strongest measured setting is a candidate for repeat tests, not a validated operating limit. Calibration requires regular sampling above 200 samples/s. Results depend on placement, signal level and Bluetooth timing.
 

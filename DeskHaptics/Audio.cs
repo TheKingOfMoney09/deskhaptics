@@ -12,7 +12,7 @@ public record Endpoint(string Id, string Name)
 
 public sealed class Audio : IMMNotificationClient, IDisposable
 {
-    readonly MMDeviceEnumerator devices = new();
+    readonly MMDeviceEnumerator notifications;
     readonly Endpoint target;
     readonly Endpoint? primary;
     readonly CancellationTokenSource stop;
@@ -36,13 +36,14 @@ public sealed class Audio : IMMNotificationClient, IDisposable
         this.target = target;
         this.primary = primary;
         this.stop = stop;
-        devices.RegisterEndpointNotificationCallback(this);
+        notifications = new MMDeviceEnumerator();
+        notifications.RegisterEndpointNotificationCallback(this);
     }
 
     public void Dispose()
     {
-        devices.UnregisterEndpointNotificationCallback(this);
-        devices.Dispose();
+        notifications.UnregisterEndpointNotificationCallback(this);
+        notifications.Dispose();
     }
 
     public void OnDeviceStateChanged(string id, DeviceState state)
@@ -54,14 +55,17 @@ public sealed class Audio : IMMNotificationClient, IDisposable
     {
         if (id != target.Id && id != primary?.Id) return;
         Loss = "Selected device disconnected. Refresh and rearm.";
-        stop.Cancel();
+        try { stop.Cancel(); }
+        catch (ObjectDisposedException) { /* A callback outlived its registration. */ }
     }
 
     public void OnDeviceAdded(string id) { }
     public void OnDefaultDeviceChanged(DataFlow flow, Role role, string id) { }
     public void OnPropertyValueChanged(string id, PropertyKey key) { }
 
-    MMDevice Open(Endpoint endpoint)
+    // IMMDevice is apartment-bound. Pass endpoint IDs across threads and acquire
+    // the COM objects on the thread that owns the operation.
+    static MMDevice Open(MMDeviceEnumerator devices, Endpoint endpoint)
     {
         var device = devices.GetDevice(endpoint.Id);
         if (device.ID == endpoint.Id && device.State == DeviceState.Active && device.DataFlow == DataFlow.Render)
@@ -73,8 +77,7 @@ public sealed class Audio : IMMNotificationClient, IDisposable
     public static int ReadVolume(Endpoint target)
     {
         using var devices = new MMDeviceEnumerator();
-        using var device = devices.GetDevice(target.Id);
-        if (device.State != DeviceState.Active) throw new InvalidOperationException("Selected output unavailable.");
+        using var device = Open(devices, target);
         return Percent(device.AudioEndpointVolume.MasterVolumeLevelScalar);
     }
 
@@ -85,34 +88,39 @@ public sealed class Audio : IMMNotificationClient, IDisposable
 
     public sealed class SweepVolume : IDisposable
     {
-        readonly MMDevice device;
+        readonly Endpoint target;
         readonly float original;
         int current;
         bool changed;
 
         public SweepVolume(Audio owner, int expected)
         {
-            device = owner.Open(owner.target);
+            target = owner.target;
+            using var devices = new MMDeviceEnumerator();
+            using var device = Open(devices, target);
             original = device.AudioEndpointVolume.MasterVolumeLevelScalar;
             current = Percent(original);
             if (current != expected || device.AudioEndpointVolume.Mute)
-            {
-                device.Dispose();
                 throw new InvalidOperationException("Check the Sony volume and rearm.");
-            }
         }
 
         public int Set(int percent, CancellationToken token)
         {
             if (percent is < 60 or > 95 || percent % 5 != 0)
                 throw new ArgumentOutOfRangeException(nameof(percent));
+            token.ThrowIfCancellationRequested();
+            using var devices = new MMDeviceEnumerator();
+            using var device = Open(devices, target);
             var volume = device.AudioEndpointVolume;
-            if (device.State != DeviceState.Active) throw new InvalidOperationException("Sony disconnected.");
             if (volume.Mute) throw new InvalidOperationException("Sony is muted.");
             int before = Percent(volume.MasterVolumeLevelScalar);
             if (!MatchesSweepVolume(current, before))
                 throw new InvalidOperationException($"Before {percent}% row, Sony reported {before}% instead of {current}%.");
-            if (before == percent) return current = before;
+            if (before == percent)
+            {
+                current = before;
+                return before;
+            }
             token.ThrowIfCancellationRequested();
             changed = true;
             current = percent;
@@ -132,12 +140,13 @@ public sealed class Audio : IMMNotificationClient, IDisposable
 
         public void Dispose()
         {
-            using (device)
-            {
-                if (changed && device.State == DeviceState.Active &&
-                    MatchesSweepVolume(current, Percent(device.AudioEndpointVolume.MasterVolumeLevelScalar)))
-                    device.AudioEndpointVolume.MasterVolumeLevelScalar = original;
-            }
+            if (!changed) return;
+            using var devices = new MMDeviceEnumerator();
+            using var device = devices.GetDevice(target.Id);
+            if (device.ID != target.Id || device.State != DeviceState.Active) return;
+            var volume = device.AudioEndpointVolume;
+            if (MatchesSweepVolume(current, Percent(volume.MasterVolumeLevelScalar)))
+                volume.MasterVolumeLevelScalar = original;
         }
     }
 
@@ -148,8 +157,9 @@ public sealed class Audio : IMMNotificationClient, IDisposable
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(stop.Token, trialToken);
         var token = linked.Token;
         token.ThrowIfCancellationRequested();
-        using var device = Open(target);
-        using var source = primary == null ? null : Open(primary);
+        using var devices = new MMDeviceEnumerator();
+        using var device = Open(devices, target);
+        using var source = primary == null ? null : Open(devices, primary);
         using var client = device.AudioClient;
         var mix = client.MixFormat;
         var wave = WaveFormat.CreateIeeeFloatWaveFormat(mix.SampleRate, mix.Channels);

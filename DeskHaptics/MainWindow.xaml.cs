@@ -57,18 +57,7 @@ public partial class MainWindow : Window
             Address.Text = address;
             Loaded += (_, e) => TogglePhone(this, e);
         }
-        if (Environment.GetCommandLineArgs() is [_, "--phone", _, "--resume", var path])
-        {
-            try
-            {
-                var target = Target.Items.Cast<Endpoint>().Single(e => e.Name.Contains("SRS-XB12"));
-                grid = CalibrationGrid.Restore(path, target, (int)Db.Value);
-                Target.SelectedItem = target;
-                Current.Text = $"Restored {grid.Count} measurements. Resume at {grid.NextVolume}%.";
-                Controls();
-            }
-            catch (Exception ex) { Current.Text = ex.Message; }
-        }
+        if (Environment.GetCommandLineArgs() is [.., "--resume", var path]) RestoreGrid(path);
         SystemEvents.PowerModeChanged += PowerChanged;
         Closed += (_, _) => SystemEvents.PowerModeChanged -= PowerChanged;
         PreviewKeyDown += (_, e) =>
@@ -116,6 +105,7 @@ public partial class MainWindow : Window
         RouteCheck.IsEnabled = Single.IsEnabled = Start.IsEnabled = armed && !running;
         AutoSweep.IsEnabled = armed && !running && phone?.Ready == true;
         ResultsButton.IsEnabled = !running && grid?.SummaryPath != null;
+        RestoreButton.IsEnabled = !running && !armed;
         Emergency.IsEnabled = armed || running;
         Pause.IsEnabled = running && log?.Entries.LastOrDefault()?.Trial.Preview == false;
         Cancel.IsEnabled = running;
@@ -126,6 +116,7 @@ public partial class MainWindow : Window
         Export.IsEnabled = !running && log != null;
         Status.Text = running ? "Calibrating" : armed ? "Armed" : "Disarmed";
         if (!armed) Ready.IsChecked = false;
+        GridCells.IsEnabled = !running;
     }
 
     void ToggleArm(object sender, RoutedEventArgs e)
@@ -179,11 +170,21 @@ public partial class MainWindow : Window
                 {
                     await client.Poll(cancel.Token);
                 }
+                catch (Phyphox.ExperimentChangedException) when (!armed && !scanning)
+                {
+                    // Idle reconnects can follow a restarted experiment. A running
+                    // sweep must never combine data from two different sessions.
+                    client.Reset();
+                    LiveMeter.Text = "";
+                    PhoneStatus.Text = "New experiment · waiting for fresh phone samples.";
+                    continue;
+                }
                 catch (Exception ex) when ((scanning || !armed) && !cancel.IsCancellationRequested &&
                     ex is System.Net.Http.HttpRequestException or OperationCanceledException)
                 {
                     recovering = scanning;
                     playing?.Cancel();
+                    if (!armed && !scanning) client.Reset();
                     LiveMeter.Text = "";
                     PhoneStatus.Text = "Waiting for phyphox. Check Wi-Fi, remote access and the phone address.";
                     await Task.Delay(scanning ? 500 : 3000, cancel.Token);
@@ -261,7 +262,7 @@ public partial class MainWindow : Window
         VolumeLabel.Text = volume switch
         {
             null => "Choose the Sony to read its Windows volume.",
-            > 90 => $"Windows {volume}% · Lower to 90% or less before arming.",
+            > 90 when !scanning => $"Windows {volume}% · Lower to 90% or less before arming.",
             _ => $"Windows {volume}% · digital peak {Db.Value:0} dBFS"
         };
         GridCells.Children.Clear();
@@ -272,7 +273,9 @@ public partial class MainWindow : Window
         string device = (Target.SelectedItem as Endpoint)?.Id ?? "";
         foreach (var point in responses.Keys)
             if (point.Device == device) rows.Add(point.Volume);
-        if (volume is > 0 and <= 90) rows.Add(volume.Value);
+        foreach (var point in measurements.Keys)
+            if (point.Device == device) rows.Add(point.Volume);
+        if (volume is > 0 and <= 95) rows.Add(volume.Value);
         foreach (int row in rows)
         {
             bool active = row == volume;
@@ -292,7 +295,7 @@ public partial class MainWindow : Window
                 var cell = new Button
                 {
                     Content = text, Margin = new Thickness(2), Padding = new Thickness(2, 5, 2, 5),
-                    IsEnabled = active && !unsafePoint && stop == null,
+                    IsEnabled = active && !unsafePoint,
                     Background = unsafePoint ? Brushes.LightPink : reading != null || response != null ? Brushes.PaleTurquoise :
                         active ? Brushes.LightBlue : Brushes.White,
                     BorderThickness = new Thickness(active && Hz.Value == hz ? 2 : 0),
@@ -377,8 +380,10 @@ public partial class MainWindow : Window
         BestPoint.Text = matches ? grid!.Best() : "";
         Heatmap.Visibility = HeatAxis.Visibility = count > 0 ? Visibility.Visible : Visibility.Collapsed;
         if (count > 0) DrawHeatmap(grid!);
+        var remaining = matches ? grid!.Plan() : [];
+        int minutes = matches ? (int)Math.Ceiling(remaining.Sum(t => t.Duration) / 60) : 29;
         GridStatus.Text = count == CalibrationGrid.Total ? "408 / 408 · Complete" :
-            $"{count} / 408 · Next point at {60 + 5 * (count / 51)}% · about 29 min for full sweep";
+            $"{count} / 408 · Next point at {(matches ? remaining[1].SweepVolume : 60)}% and {(matches ? remaining[1].Hz : 50)} Hz · about {minutes} min left";
         AutoSweep.Content = count switch
         {
             0 => "Auto sweep · 408",
@@ -425,6 +430,35 @@ public partial class MainWindow : Window
         var dialog = new SaveFileDialog { Filter = "CSV|*.csv", FileName = Path.GetFileName(path) };
         if (dialog.ShowDialog() != true) return;
         try { File.Copy(path, dialog.FileName, true); }
+        catch (Exception ex) { Current.Text = ex.Message; }
+    }
+
+    void LoadSweep(object sender, RoutedEventArgs e)
+    {
+        var dialog = new OpenFileDialog
+        {
+            InitialDirectory = Run.DefaultFolder,
+            Filter = "Saved sweeps|*-grid.csv",
+            Title = "Load saved calibration"
+        };
+        if (dialog.ShowDialog() == true) RestoreGrid(dialog.FileName);
+    }
+
+    void RestoreGrid(string path)
+    {
+        try
+        {
+            grid = CalibrationGrid.Restore(path, Target.Items.Cast<Endpoint>());
+            Target.SelectedItem = grid.Target;
+            Db.Value = grid.Db;
+            foreach (var (key, reading) in grid.Readings)
+                measurements[(grid.Target.Id, key.Volume, key.Hz, grid.Db)] = reading;
+            DrawMap();
+            UpdateGrid();
+            Controls();
+            Current.Text = grid.Count == CalibrationGrid.Total ? "Loaded completed sweep." :
+                $"Restored {grid.Count} measurements. Resume at {grid.NextVolume}%.";
+        }
         catch (Exception ex) { Current.Text = ex.Message; }
     }
 
@@ -535,7 +569,10 @@ public partial class MainWindow : Window
         scanning = automatic;
         paused = false;
         reason = "";
-        log = new Run(target, primary, Notes.Text);
+        log = new Run(target, primary, Notes.Text)
+        {
+            Folder = automatic && grid?.SummaryPath is string path ? Path.GetDirectoryName(path)! : Run.DefaultFolder
+        };
         Controls();
         int index = 0;
         Reading? baseline = null;
@@ -590,8 +627,8 @@ public partial class MainWindow : Window
                         {
                             if (entry.Acceleration.Rate <= 200) throw new InvalidOperationException("Phone sample rate too low.");
                             if (trial.Baseline) baseline = entry.Acceleration;
-                            else grid!.Add(log, entry, baseline!);
-                            UpdateGrid();
+                            else entry.AdjustedRms = Math.Sqrt(Math.Max(0,
+                                entry.Acceleration.Rms * entry.Acceleration.Rms - baseline!.Rms * baseline.Rms));
                         }
                         if (!trial.Baseline)
                             measurements[(target.Id, entry.WindowsVolume!.Value, trial.Hz, trial.Db)] = entry.Acceleration;
@@ -619,6 +656,11 @@ public partial class MainWindow : Window
                     entry.EndTicks = System.Diagnostics.Stopwatch.GetTimestamp();
                     log.Save();
                 }
+                if (automatic && entry.Status == "Completed" && !trial.Baseline)
+                {
+                    grid!.Add(log, entry, baseline!);
+                    UpdateGrid();
+                }
             }
             reason = automatic ? "All 408 combinations completed." :
                 trials[0].Preview ? "Single test finished. Rate the desk response below." : "Completed";
@@ -628,6 +670,12 @@ public partial class MainWindow : Window
         catch (Exception ex)
         {
             reason = cancellation.IsCancellationRequested && reason.Length > 0 ? reason : ex.Message;
+            log.StopReason = reason;
+            try { log.Save(); }
+            catch (Exception saveError) when (saveError is IOException or UnauthorizedAccessException)
+            {
+                reason += $" · Log save failed. {saveError.Message}";
+            }
         }
         finally
         {

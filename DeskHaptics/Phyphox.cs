@@ -36,6 +36,8 @@ public record Reading(double Rms, double Peak, double Rate, int Count, bool Timi
 
 public sealed class Phyphox : IDisposable
 {
+    public sealed class ExperimentChangedException() : IOException("Experiment changed. Reconnect phyphox.");
+
     readonly HttpClient http;
     readonly Queue<Acceleration> samples = new();
     string? session;
@@ -63,6 +65,14 @@ public sealed class Phyphox : IDisposable
 
     public void Dispose() => http.Dispose();
 
+    public void Reset()
+    {
+        samples.Clear();
+        lastTime = null;
+        session = null;
+        Measuring = false;
+    }
+
     public async Task Poll(CancellationToken token)
     {
         string request = "get?acc_time";
@@ -83,7 +93,7 @@ public sealed class Phyphox : IDisposable
     {
         var status = root.GetProperty("status");
         var id = status.GetProperty("session").GetString();
-        if (session != null && id != session) throw new InvalidDataException("Experiment changed. Reconnect phyphox.");
+        if (session != null && id != session) throw new ExperimentChangedException();
         session = id;
         Measuring = status.GetProperty("measuring").GetBoolean();
         if (!Measuring)

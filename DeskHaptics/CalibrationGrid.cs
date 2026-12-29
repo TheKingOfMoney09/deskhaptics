@@ -10,41 +10,72 @@ public sealed class CalibrationGrid(Endpoint target, int db)
     public int Db { get; } = db;
     public Dictionary<(int Volume, int Hz), double> Results { get; } = [];
     public int Count => Results.Count;
-    public int NextVolume => 60 + 5 * (Count / 51);
+    public int NextVolume => Plan().FirstOrDefault()?.SweepVolume ?? 0;
     public string? SummaryPath { get; private set; }
+    const string Header = "windows_pct,hz,dbfs,app_pct,rms_m_s2,peak_m_s2,baseline_rms_m_s2,adjusted_rms_m_s2,samples_per_s,trial_id,run_id";
+    readonly List<string> rows = [Header];
+    public Dictionary<(int Volume, int Hz), Reading> Readings { get; } = [];
+    record SavedEntry(Guid Id, Trial Trial, string Status, double? AdjustedRms, Reading? Acceleration, int? WindowsVolume);
+    record SavedRun(int Schema, Guid Id, Endpoint target, SavedEntry[] Entries);
 
-    public static CalibrationGrid Restore(string path, Endpoint target, int db)
+    public static CalibrationGrid Restore(string path, IEnumerable<Endpoint> devices)
     {
-        using var document = JsonDocument.Parse(File.ReadAllText(path));
-        var root = document.RootElement;
-        if (root.GetProperty("Schema").GetInt32() != 1 || root.GetProperty("target").GetProperty("Id").GetString() != target.Id)
-            throw new InvalidDataException("This sweep belongs to a different device or format.");
-        var grid = new CalibrationGrid(target, db);
-        foreach (var item in root.GetProperty("Entries").EnumerateArray())
+        string folder = Path.GetDirectoryName(Path.GetFullPath(path))!;
+        string summary = Path.GetExtension(path).Equals(".json", StringComparison.OrdinalIgnoreCase)
+            ? Path.Combine(folder, $"{Path.GetFileNameWithoutExtension(path)}-grid.csv") : path;
+        var lines = File.ReadAllLines(summary);
+        if (lines.Length < 2 || lines[0] != Header)
+            throw new InvalidDataException("Select a DeskHaptics grid CSV with completed measurements.");
+
+        // A resumed sweep has one summary but a separate JSON log per run.
+        // Recover the requested row from the log even if Windows rounded the volume.
+        CalibrationGrid? grid = null;
+        var logs = new Dictionary<Guid, Dictionary<Guid, SavedEntry>>();
+        foreach (var line in lines.Skip(1))
         {
-            if (item.GetProperty("Status").GetString() != "Completed") continue;
-            var trial = item.GetProperty("Trial").Deserialize<Trial>()!;
-            if (trial.Baseline || trial.SweepVolume is not int percent) continue;
-            trial.Validate();
-            if (trial.Db != db) throw new InvalidDataException("Digital level differs from saved sweep.");
-            grid.Results[(percent, trial.Hz)] = item.GetProperty("AdjustedRms").GetDouble();
+            var fields = line.Split(',');
+            if (fields.Length != 11 || !Guid.TryParse(fields[9], out var trialId) || !Guid.TryParse(fields[10], out var runId))
+                throw new InvalidDataException("Damaged grid entry. Check the original grid CSV.");
+            if (!logs.TryGetValue(runId, out var entries))
+            {
+                var json = File.ReadAllText(Path.Combine(folder, $"{runId}.json"));
+                var run = JsonSerializer.Deserialize<SavedRun>(json);
+                if (run is not { Schema: 1, target: not null, Entries: not null } || run.Id != runId)
+                    throw new InvalidDataException("Grid references an invalid run.");
+                var target = devices.SingleOrDefault(e => e.Id == run.target.Id)
+                    ?? throw new InvalidDataException("Reconnect the original speaker and refresh devices.");
+                if (grid != null && target.Id != grid.Target.Id)
+                    throw new InvalidDataException("This grid mixes different audio devices.");
+                entries = run.Entries.ToDictionary(e => e.Id);
+                logs.Add(runId, entries);
+                if (grid == null && entries.TryGetValue(trialId, out var first))
+                    grid = new CalibrationGrid(target, first.Trial.Db) { SummaryPath = summary };
+            }
+            if (grid == null || !entries.TryGetValue(trialId, out var item) || item.Status != "Completed" ||
+                item.Trial is not { Baseline: false, Preview: false, SweepVolume: int percent } ||
+                item.Trial.Db != grid.Db || item.AdjustedRms is not double score || score < 0 ||
+                item.Acceleration == null || item.WindowsVolume is not int actual || !Audio.MatchesSweepVolume(percent, actual) ||
+                fields[0] != $"{actual}" || fields[1] != $"{item.Trial.Hz}" ||
+                fields[2] != FormattableString.Invariant($"{item.Trial.Db}") ||
+                !grid.Results.TryAdd((percent, item.Trial.Hz), score))
+                throw new InvalidDataException("Grid contains an invalid, duplicate or incomplete point.");
+            item.Trial.Validate();
+            grid.Readings[(actual, item.Trial.Hz)] = item.Acceleration;
+            grid.rows.Add(line);
         }
-        grid.SummaryPath = Path.Combine(Path.GetDirectoryName(path)!, $"{root.GetProperty("Id")}-grid.csv");
-        if (!File.Exists(grid.SummaryPath) || File.ReadLines(grid.SummaryPath).Count() != grid.Count + 1)
-            throw new InvalidDataException("The saved grid and log do not match.");
-        return grid;
+        return grid ?? throw new InvalidDataException("No measurements found.");
     }
 
     public Trial[] Plan()
     {
         if (Count >= Total) return [];
         var trials = new List<Trial>();
-        for (int volume = NextVolume; volume <= 95; volume += 5)
+        for (int volume = 60; volume <= 95; volume += 5)
         {
+            var missing = Enumerable.Range(50, 51).Where(hz => !Results.ContainsKey((volume, hz))).ToArray();
+            if (missing.Length == 0) continue;
             trials.Add(new Trial(50, Db, Baseline: true, SweepVolume: volume));
-            for (int hz = 50; hz <= 100; hz++)
-                if (!Results.ContainsKey((volume, hz)))
-                    trials.Add(new Trial(hz, Db, SweepVolume: volume));
+            foreach (int hz in missing) trials.Add(new Trial(hz, Db, SweepVolume: volume));
         }
         return trials.ToArray();
     }
@@ -53,14 +84,18 @@ public sealed class CalibrationGrid(Endpoint target, int db)
     {
         var trial = entry.Trial;
         var reading = entry.Acceleration!;
-        double score = Math.Sqrt(Math.Max(0, reading.Rms * reading.Rms - baseline.Rms * baseline.Rms));
-        entry.AdjustedRms = score;
-        SummaryPath ??= Path.Combine(run.Folder, $"{run.Id}-grid.csv");
-        if (!File.Exists(SummaryPath))
-            File.WriteAllText(SummaryPath, "windows_pct,hz,dbfs,app_pct,rms_m_s2,peak_m_s2,baseline_rms_m_s2,adjusted_rms_m_s2,samples_per_s,trial_id,run_id\n");
-        File.AppendAllText(SummaryPath, FormattableString.Invariant(
-            $"{entry.WindowsVolume},{trial.Hz},{trial.Db},{entry.AppVolume},{reading.Rms:R},{reading.Peak:R},{baseline.Rms:R},{score:R},{reading.Rate:R},{entry.Id},{run.Id}\n"));
+        double score = entry.AdjustedRms!.Value;
+        string summary = SummaryPath ?? Path.Combine(run.Folder, $"{run.Id}-grid.csv");
+        if (SummaryPath != null && !File.ReadLines(summary).SequenceEqual(rows))
+            throw new InvalidDataException("Saved sweep changed on disk. Load it again before resuming.");
+        string row = FormattableString.Invariant(
+            $"{entry.WindowsVolume},{trial.Hz},{trial.Db},{entry.AppVolume},{reading.Rms:R},{reading.Peak:R},{baseline.Rms:R},{score:R},{reading.Rate:R},{entry.Id},{run.Id}");
+        File.WriteAllLines(summary + ".tmp", rows.Append(row));
+        File.Move(summary + ".tmp", summary, true);
+        SummaryPath = summary;
+        rows.Add(row);
         Results[(trial.SweepVolume!.Value, trial.Hz)] = score;
+        Readings[(entry.WindowsVolume!.Value, trial.Hz)] = reading;
     }
 
     public string Best()
