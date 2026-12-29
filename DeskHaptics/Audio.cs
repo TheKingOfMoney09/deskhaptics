@@ -126,9 +126,11 @@ public sealed class Audio : IMMNotificationClient, IDisposable
     }
 
     public void Play(Trial? trial, Action<string> format, Action<string>? progress = null,
-        Action<int, int>? levels = null, int? expectedVolume = null, Action<long>? startedAt = null)
+        Action<int, int>? levels = null, int? expectedVolume = null, Action<long>? startedAt = null,
+        CancellationToken trialToken = default)
     {
-        var token = stop.Token;
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(stop.Token, trialToken);
+        var token = linked.Token;
         token.ThrowIfCancellationRequested();
         using var device = Open(target);
         using var source = primary == null ? null : Open(primary);

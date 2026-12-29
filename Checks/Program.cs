@@ -164,22 +164,18 @@ Check(!sensor.Ready && sensor.Live == null, "Phone paused");
 Console.WriteLine("Phone checks passed.");
 var grid = new CalibrationGrid(target, -18);
 var firstPass = grid.Plan();
-Check(firstPass.Length == 7 * 52, "Seven rows plus baselines");
+Check(firstPass.Length == 8 * 52, "Eight rows plus baselines");
 foreach (var trial in firstPass)
 {
     trial.Validate();
     if (trial.Baseline) continue;
-    Check(trial.Duration == 4 && trial.SweepVolume is >= 60 and <= 90, "Sweep limits");
+    Check(trial.Duration == 4 && trial.SweepVolume is >= 60 and <= 95, "Sweep limits");
     grid.Results.Add((trial.SweepVolume!.Value, trial.Hz), 0);
 }
-Check(grid.Count == 357, "Unique first pass points");
-grid.Results.Remove((90, 100));
+Check(grid.Count == 408, "Unique first pass points");
+grid.Results.Remove((95, 100));
 Check(grid.Plan().Length == 2 && grid.Plan()[1].Hz == 100, "Resume remaining point with new baseline");
-grid.Results.Add((90, 100), 0);
-var lastPass = grid.Plan();
-Check(lastPass.Length == 52 && lastPass.All(t => t.SweepVolume == 95), "Isolated last row");
-foreach (var trial in lastPass.Skip(1))
-    grid.Results.Add((95, trial.Hz), 0);
+grid.Results.Add((95, 100), 0);
 Check(grid.Count == 408 && grid.Plan().Length == 0, "Complete grid");
 grid.Results[(75, 78)] = 0.25;
 Check(grid.Best().Contains("78 Hz at 75%"), "Best combination");

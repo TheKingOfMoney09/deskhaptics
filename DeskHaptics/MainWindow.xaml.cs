@@ -20,6 +20,8 @@ public partial class MainWindow : Window
     Phyphox? phone;
     CalibrationGrid? grid;
     bool scanning;
+    CancellationTokenSource? playing;
+    bool recovering;
     CancellationTokenSource? connection;
     readonly Dictionary<(string Device, int Volume, int Hz, int Db), Reading> measurements = [];
     int? volume;
@@ -161,13 +163,31 @@ public partial class MainWindow : Window
             phone = client;
             while (!cancel.IsCancellationRequested)
             {
-                await client.Poll(cancel.Token);
+                try
+                {
+                    await client.Poll(cancel.Token);
+                }
+                catch (Exception ex) when ((scanning || !armed) && !cancel.IsCancellationRequested &&
+                    ex is System.Net.Http.HttpRequestException or OperationCanceledException)
+                {
+                    recovering = scanning;
+                    playing?.Cancel();
+                    LiveMeter.Text = "";
+                    PhoneStatus.Text = "Waiting for phyphox. Check Wi-Fi, remote access and the phone address.";
+                    await Task.Delay(scanning ? 500 : 3000, cancel.Token);
+                    continue;
+                }
                 var reading = client.Live;
-                if (scanning && reading is { } live && (!live.TimingOk || live.Rms > 0.6 || live.Peak > 1.5))
-                    Halt("Sweep stopped. Check the phone timing, speaker stability and vibration level.");
+                if (scanning && reading is { } live && (live.Rms > 0.6 || live.Peak > 1.5))
+                    Halt($"Vibration limit reached · {live.Rms:F3} RMS · {live.Peak:F3} peak. Check speaker stability.");
                 if (reading == null)
                 {
-                    if (armed) Halt("Phone data interrupted. Check phyphox and rearm.");
+                    if (armed && scanning && client.Measuring)
+                    {
+                        recovering = true;
+                        playing?.Cancel();
+                    }
+                    else if (armed) Halt("Phone data interrupted. Check phyphox and rearm.");
                     LiveMeter.Text = "";
                     PhoneStatus.Text = client.Measuring ?
                         "Waiting for fresh samples. If paused or reset, reconnect." :
@@ -175,6 +195,7 @@ public partial class MainWindow : Window
                 }
                 else
                 {
+                    if (reading.Rate > 200) recovering = false;
                     PhoneStatus.Text = reading.TimingOk ? "Connected · live acceleration" :
                         "Connected · low or irregular sampling. Treat RMS as provisional.";
                     LiveMeter.Text = $"Desk · {reading.Rms:F4} m/s² RMS   ·   {reading.Peak:F4} m/s² peak   ·   {reading.Rate:F0} samples/s";
@@ -190,6 +211,7 @@ public partial class MainWindow : Window
         }
         finally
         {
+            recovering = false;
             if (armed) Halt("Phone disconnected. Reconnect and rearm.");
             LiveMeter.Text = "";
             phone = null;
@@ -344,12 +366,11 @@ public partial class MainWindow : Window
         Heatmap.Visibility = HeatAxis.Visibility = count > 0 ? Visibility.Visible : Visibility.Collapsed;
         if (count > 0) DrawHeatmap(grid!);
         GridStatus.Text = count == CalibrationGrid.Total ? "408 / 408 · Complete" :
-            $"{count} / 408 · Next row {60 + 5 * (count / 51)}% · 95% requires a separate start";
+            $"{count} / 408 · Next point at {60 + 5 * (count / 51)}% · about 29 min for full sweep";
         AutoSweep.Content = count switch
         {
-            0 => "Auto sweep",
+            0 => "Auto sweep · 408",
             408 => "New sweep",
-            >= 357 => "Start 95% row",
             _ => "Resume sweep"
         };
     }
@@ -414,11 +435,8 @@ public partial class MainWindow : Window
         }
         if (grid == null || grid.Target != target || grid.Db != (int)Db.Value || grid.Count == CalibrationGrid.Total)
             grid = new CalibrationGrid(target, (int)Db.Value);
-        bool final = grid.NextVolume == 95;
-        string message = final
-            ? "95% is close to the level where the Sony moved. Continue only if it stayed stable at 90%. Stay beside it and stop at any movement."
-            : $"Run {grid.NextVolume}–90% on {target.Name}, 50–100 Hz at {grid.Db} dBFS? Stay by the desk. The app restores the starting volume when finished.";
-        if (MessageBox.Show(message, "Supervised calibration", MessageBoxButton.YesNo,
+        string message = $"Run all remaining points at {grid.NextVolume}–95% on {target.Name}, 50–100 Hz at {grid.Db} dBFS? Secure the speaker against sliding and keep the phone flat. The app restores the starting volume when finished.";
+        if (MessageBox.Show(message, "Automatic calibration", MessageBoxButton.YesNo,
             MessageBoxImage.Warning, MessageBoxResult.No) != MessageBoxResult.Yes) return;
         if (armed) Begin(grid.Plan(), true);
     }
@@ -468,6 +486,18 @@ public partial class MainWindow : Window
     void Test(object sender, RoutedEventArgs e) => Begin([Tone() with { Preview = true }]);
     void Sequence(object sender, RoutedEventArgs e) => Begin(Queue.Items.Cast<Trial>().ToArray());
 
+    async Task WaitForPhone(CancellationToken token)
+    {
+        var until = Environment.TickCount64 + 30000;
+        while (recovering || phone?.Live is not { Rate: > 200 })
+        {
+            if (Environment.TickCount64 >= until)
+                throw new InvalidOperationException("Phone feed unavailable for 30 seconds. Reconnect and resume.");
+            Current.Text = "Playback paused · waiting for phone data";
+            await Task.Delay(200, token);
+        }
+    }
+
     async void Begin(Trial[] trials, bool automatic = false)
     {
         if (!armed || stop != null || Target.SelectedItem is not Endpoint target) return;
@@ -501,12 +531,14 @@ public partial class MainWindow : Window
         {
             using var audio = new Audio(target, primary, cancellation);
             using var volumeControl = automatic ? new Audio.SweepVolume(audio, armedVolume!.Value) : null;
-            foreach (var trial in trials)
+            int retries = 0;
+            for (int position = 0; position < trials.Length; position++)
             {
+                var trial = trials[position];
                 cancellation.Token.ThrowIfCancellationRequested();
                 if (trial.SweepVolume is int percent)
                 {
-                    if (phone?.Live is not { TimingOk: true }) throw new InvalidOperationException("Phone signal unavailable.");
+                    await WaitForPhone(cancellation.Token);
                     if (trial.Baseline)
                     {
                         volumeControl!.Set(percent);
@@ -523,10 +555,13 @@ public partial class MainWindow : Window
                 log.Save();
                 try
                 {
+                    using var toneStop = new CancellationTokenSource();
+                    playing = toneStop;
                     long started = 0;
                     await Task.Run(() => audio.Play(trial, format => entry.Format = format,
                         levels: (windows, app) => { entry.WindowsVolume = windows; entry.AppVolume = app; },
-                        expectedVolume: trial.SweepVolume ?? armedVolume, startedAt: tick => started = tick));
+                        expectedVolume: trial.SweepVolume ?? armedVolume, startedAt: tick => started = tick,
+                        trialToken: toneStop.Token));
                     cancellation.Token.ThrowIfCancellationRequested();
                     if (phone != null)
                     {
@@ -541,7 +576,7 @@ public partial class MainWindow : Window
                             throw new InvalidOperationException("Incomplete phone data. Check phyphox and repeat the trial.");
                         if (automatic)
                         {
-                            if (!entry.Acceleration.TimingOk) throw new InvalidOperationException("Irregular phone samples. Resume after checking the phone.");
+                            if (entry.Acceleration.Rate <= 200) throw new InvalidOperationException("Phone sample rate too low.");
                             if (trial.Baseline) baseline = entry.Acceleration;
                             else grid!.Add(log, entry, baseline!);
                             UpdateGrid();
@@ -552,6 +587,13 @@ public partial class MainWindow : Window
                     }
                     entry.Status = "Completed";
                     index++;
+                    retries = 0;
+                }
+                catch (OperationCanceledException) when (automatic && !cancellation.IsCancellationRequested && retries < 2)
+                {
+                    entry.Status = "Phone interrupted · retrying";
+                    retries++;
+                    position--;
                 }
                 catch (Exception ex)
                 {
@@ -560,12 +602,13 @@ public partial class MainWindow : Window
                 }
                 finally
                 {
+                    playing = null;
                     entry.EndUtc = DateTimeOffset.UtcNow;
                     entry.EndTicks = System.Diagnostics.Stopwatch.GetTimestamp();
                     log.Save();
                 }
             }
-            reason = automatic && grid!.Count < CalibrationGrid.Total ? "60–90% complete. Review stability before starting 95%." :
+            reason = automatic ? "All 408 combinations completed." :
                 trials[0].Preview ? "Single test finished. Rate the desk response below." : "Completed";
             if (log.Entries.Last().Acceleration is { } result)
                 reason += $" · {result.Rms:F4} m/s² RMS · {result.Rate:F0} samples/s";

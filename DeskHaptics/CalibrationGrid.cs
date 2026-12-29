@@ -16,8 +16,7 @@ public sealed class CalibrationGrid(Endpoint target, int db)
     {
         if (Count >= Total) return [];
         var trials = new List<Trial>();
-        int last = NextVolume == 95 ? 95 : 90;
-        for (int volume = NextVolume; volume <= last; volume += 5)
+        for (int volume = NextVolume; volume <= 95; volume += 5)
         {
             trials.Add(new Trial(50, Db, Baseline: true, SweepVolume: volume));
             for (int hz = 50; hz <= 100; hz++)
