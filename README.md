@@ -21,6 +21,14 @@ Connect both devices to the same trusted Wi-Fi network. In phyphox open **Accele
 
 The meter uses the last 0.75 seconds of phone data and removes the mean of each axis before calculating combined RMS and peak in m/s². It reports the median timestamp-based sample rate. The response grid shows the latest measured RMS for the current endpoint, Windows volume, frequency and digital peak. A tilde marks slow or irregular sampling. Measurements are saved in the trial JSON, with no CSV transfer required. For each trial, alignment estimates phone time at WASAPI start using the most recent request midpoint. Bluetooth lag and Wi-Fi jitter can shift the window. Single tests use seconds 0.7–1.3, full tones 1–3 and baselines 2–8. Prefer full tones for comparisons. The app stops if the phone stream drops during a connected trial.
 
+## Automatic calibration
+
+Start phyphox and connect the Galaxy. Select the Sony SRS-XB12, check the physical setup, and arm at a Windows volume of 90% or below. Set the digital peak to −18 dBFS or lower. Use **Auto sweep** while present at the desk. The app changes only the selected Sony's Windows volume. It tries to restore the initial volume on completion or cancellation if the endpoint is still present and the volume has not been changed externally. Check the speaker setting after a disconnect.
+
+The sweep covers 50–100 Hz in 1 Hz steps and Windows volume 60–95% in 5-point steps. Each row has 10 seconds of silence followed by 51 three-second tones with one second of rest. The first 357 points take about 25 minutes. Start the final 95% row separately only if the speaker was stable at 90%. The full sweep takes about 29 minutes. Pause and rearm to resume within the current session. A new baseline is recorded for the interrupted row. Press Esc for movement, unwanted noise or discomfort. Automatic stop thresholds of 0.6 m/s² RMS or 1.5 m/s² peak are provisional. A phone cannot reliably detect speaker movement.
+
+Each completed trial saves its phone samples in a local CSV beside the JSON run log. **Results CSV** exports the grid summary. The heatmap uses the central second of each tone. It ranks the estimated RMS above the row baseline by subtracting baseline power, assuming uncorrelated noise. The strongest measured setting is a candidate for repeat tests, not a validated operating limit. Calibration requires regular sampling above 200 samples/s. Results depend on placement, signal level and Bluetooth timing.
+
 ## First measurement
 
 If the low tone seems silent, arm the speaker and use **Check sound** before recording. This separate check plays three 2-second tones at −36 dBFS on a single stream, with one second of silence between them. The 440 Hz reference checks audibility and the 81 Hz and 65 Hz tones compare bass response at the same digital peak. The app disarms afterward. Keep the volume fixed. The check is excluded from calibration logs.
@@ -31,7 +39,7 @@ If the low tone seems silent, arm the speaker and use **Check sound** before rec
 4. Press Esc or Stop now for distortion, movement, overheating or discomfort. Bluetooth may retain buffered audio briefly. Pause interrupts the current trial and keeps remaining trials for manual rearming. Each completed or interrupted run disarms. Refresh and reselect after a disconnect.
 5. Record observations and export the phone's timestamped x/y/z acceleration as CSV. Keep the matching JSON log from Export log or `%LOCALAPPDATA%\DeskHaptics\Runs`. Keep both private. Log timestamps describe software events and include setup and buffering delays.
 6. For the response map, manually set the Sony's Windows volume to 60% and keep the digital peak fixed. The app allows 1–90% and stops a run if either volume changes. Click a frequency in the active row and use Single test. Rate the response after each test. A movement or distortion rating blocks that exact setting for the session. Repeat at a different Windows volume only after checking stability. The grid shows the latest rating and repeat count for this session. Ratings are saved in individual logs.
-7. In Sequence editor, Load checked sweep uses only the rated, completed points at the current endpoint, volume and digital peak. It starts with a baseline and repeats the first frequency at the end. Use a separate recording per row. Verify placement and levels before running a batch. Resolving 85 Hz requires more than 170 samples/s and sufficiently regular timing.
+7. In Sequence editor, Load checked sweep uses only the rated, completed points at the current endpoint, volume and digital peak. It starts with a baseline and repeats the first frequency at the end. Use a separate recording per row. Verify placement and levels before running a batch. Resolving 100 Hz requires more than 200 samples/s and sufficiently regular timing.
 
 ## Analyze a recording
 
@@ -42,7 +50,7 @@ dotnet run --project Analyze --no-build -- local-data/acceleration.csv local-dat
 pwsh -NoProfile -File Checks/Analyze.ps1
 ```
 
-The analyzer reports sample timing on stderr. It uses seconds 2–8 of the baseline and 1–3 of each tone, with independent axis mean removal. Output includes Windows and app volume, axis and combined RMS, combined peak and the latest baseline RMS. The above-baseline estimate subtracts baseline power assuming uncorrelated noise. The tone columns estimate RMS at the commanded frequency using a Hann-weighted projection. They require a median rate above 170 Hz and all intervals within 20% of the median. Sensor filtering, clipping, timing offsets and Bluetooth lag still require review. The script tests synthetic data against the Debug build.
+The analyzer reports sample timing on stderr. It uses seconds 2–8 of the baseline, 1–3 of manual tones and 1–2 of automatic tones, with independent axis mean removal. Output includes Windows and app volume, axis and combined RMS, combined peak and the latest baseline RMS. The above-baseline estimate subtracts baseline power assuming uncorrelated noise. The tone columns estimate RMS at the commanded frequency using a Hann-weighted projection. They require a median rate above 200 Hz and all intervals within 20% of the median. Sensor filtering, clipping, timing offsets and Bluetooth lag still require review. The script tests synthetic data against the Debug build.
 
 ## Status
 

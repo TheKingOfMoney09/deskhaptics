@@ -1,20 +1,22 @@
 namespace DeskHaptics;
 
-public record Trial(int Hz, int Db, bool Baseline = false, bool Preview = false)
+public record Trial(int Hz, int Db, bool Baseline = false, bool Preview = false, int? SweepVolume = null)
 {
     public const int Limit = -6;
     public const int DefaultDb = -18;
     public double Peak => Baseline ? 0 : Math.Pow(10, Db / 20.0);
     public double Ramp => Baseline ? 0 : 0.5;
-    public double Steady => Baseline ? 10 : Preview ? 1 : 3;
-    public double Rest => Baseline ? 0 : Preview ? 1 : 4;
+    public double Steady => Baseline ? 10 : Preview ? 1 : SweepVolume != null ? 2 : 3;
+    public double Rest => Baseline ? 0 : Preview || SweepVolume != null ? 1 : 4;
     public double Duration => Steady + 2 * Ramp + Rest;
     public string Label => Baseline ? "Baseline · 10 s silence" : $"{Hz} Hz    {Db} dBFS    {Duration - Rest} s tone + {Rest} s rest";
 
     public void Validate()
     {
-        if (Hz is < 60 or > 85 || Db is < -60 or > Limit)
-            throw new ArgumentOutOfRangeException(nameof(Trial), "Use 60–85 Hz and −60 to −6 dBFS.");
+        if (Hz is < 50 or > 100 || Db is < -60 or > Limit)
+            throw new ArgumentOutOfRangeException(nameof(Trial), "Use 50–100 Hz and −60 to −6 dBFS.");
+        if (SweepVolume is int percent && (percent is < 60 or > 95 || percent % 5 != 0 || Db > DefaultDb))
+            throw new ArgumentException("Sweep requires 60–95% in steps of five and a digital peak of −18 dBFS or lower.");
     }
 }
 

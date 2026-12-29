@@ -18,6 +18,8 @@ public partial class MainWindow : Window
     Run? log;
     string reason = "";
     Phyphox? phone;
+    CalibrationGrid? grid;
+    bool scanning;
     CancellationTokenSource? connection;
     readonly Dictionary<(string Device, int Volume, int Hz, int Db), Reading> measurements = [];
     int? volume;
@@ -42,6 +44,7 @@ public partial class MainWindow : Window
             volume = null;
             ReadVolume();
             DrawMap();
+            UpdateGrid();
         };
         volumeTimer.Tick += (_, _) => ReadVolume();
         volumeTimer.Start();
@@ -97,6 +100,8 @@ public partial class MainWindow : Window
         Arm.Content = armed ? "Disarm" : "Arm";
         Arm.IsEnabled = !running;
         RouteCheck.IsEnabled = Single.IsEnabled = Start.IsEnabled = armed && !running;
+        AutoSweep.IsEnabled = armed && !running && phone?.Ready == true;
+        ResultsButton.IsEnabled = !running && grid?.SummaryPath != null;
         Emergency.IsEnabled = armed || running;
         Pause.IsEnabled = running && log?.Entries.LastOrDefault()?.Trial.Preview == false;
         Cancel.IsEnabled = running;
@@ -158,6 +163,8 @@ public partial class MainWindow : Window
             {
                 await client.Poll(cancel.Token);
                 var reading = client.Live;
+                if (scanning && reading is { } live && (!live.TimingOk || live.Rms > 0.6 || live.Peak > 1.5))
+                    Halt("Sweep stopped. Check the phone timing, speaker stability and vibration level.");
                 if (reading == null)
                 {
                     if (armed) Halt("Phone data interrupted. Check phyphox and rearm.");
@@ -194,6 +201,7 @@ public partial class MainWindow : Window
 
     void ReadVolume()
     {
+        if (scanning) return;
         int? current = null;
         try
         {
@@ -282,6 +290,7 @@ public partial class MainWindow : Window
         Level.Text = $"{tone.Db} dBFS · {tone.Peak:P1} peak";
         if (!edited) Queue.Items[1] = tone;
         DrawMap();
+        UpdateGrid();
     }
 
     void Add(object sender, RoutedEventArgs e)
@@ -324,6 +333,94 @@ public partial class MainWindow : Window
     {
         paused = true;
         Halt("Paused");
+    }
+
+    void UpdateGrid()
+    {
+        bool matches = grid != null && grid.Target == Target.SelectedItem as Endpoint && grid.Db == (int)Db.Value;
+        int count = matches ? grid!.Count : 0;
+        GridProgress.Value = count;
+        BestPoint.Text = matches ? grid!.Best() : "";
+        Heatmap.Visibility = HeatAxis.Visibility = count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        if (count > 0) DrawHeatmap(grid!);
+        GridStatus.Text = count == CalibrationGrid.Total ? "408 / 408 · Complete" :
+            $"{count} / 408 · Next row {60 + 5 * (count / 51)}% · 95% requires a separate start";
+        AutoSweep.Content = count switch
+        {
+            0 => "Auto sweep",
+            408 => "New sweep",
+            >= 357 => "Start 95% row",
+            _ => "Resume sweep"
+        };
+    }
+
+    void DrawHeatmap(CalibrationGrid result)
+    {
+        if (HeatCells.Children.Count == 0)
+        {
+            for (int percent = 60; percent <= 95; percent += 5)
+            {
+                HeatRows.Children.Add(new TextBlock { Text = $"{percent}%" });
+                for (int hz = 50; hz <= 100; hz++)
+                    HeatCells.Children.Add(new Border { Margin = new Thickness(1) });
+            }
+        }
+        double maximum = result.Results.Values.Max();
+        for (int i = 0; i < CalibrationGrid.Total; i++)
+        {
+            var cell = (Border)HeatCells.Children[i];
+            int percent = 60 + 5 * (i / 51);
+            int hz = 50 + i % 51;
+            if (result.Results.TryGetValue((percent, hz), out var value))
+            {
+                double intensity = maximum > 0 ? Math.Sqrt(value / maximum) : 0;
+                cell.Background = new SolidColorBrush(Color.FromRgb(
+                    (byte)(207 - 207 * intensity), (byte)(238 - 130 * intensity), (byte)(229 - 117 * intensity)));
+                cell.ToolTip = $"{hz} Hz · {percent}% · {value:F4} m/s² above baseline";
+            }
+            else
+            {
+                cell.Background = Brushes.Gainsboro;
+                cell.ToolTip = $"{hz} Hz · {percent}% · Waiting";
+            }
+        }
+    }
+
+    void OpenResults(object sender, RoutedEventArgs e)
+    {
+        if (grid?.SummaryPath is not string path) return;
+        var dialog = new SaveFileDialog { Filter = "CSV|*.csv", FileName = Path.GetFileName(path) };
+        if (dialog.ShowDialog() != true) return;
+        try { File.Copy(path, dialog.FileName, true); }
+        catch (Exception ex) { Current.Text = ex.Message; }
+    }
+
+    void StartGrid(object sender, RoutedEventArgs e)
+    {
+        if (!armed || phone?.Live is not { TimingOk: true } || Target.SelectedItem is not Endpoint target)
+        {
+            Current.Text = "Connect phyphox with steady sampling above 200 samples/s and arm the Sony.";
+            return;
+        }
+        if (!target.Name.Contains("SRS-XB12", StringComparison.OrdinalIgnoreCase))
+        {
+            Current.Text = "Choose the Sony SRS-XB12 before changing volume automatically.";
+            return;
+        }
+        if (Db.Value > Trial.DefaultDb)
+        {
+            Current.Text = "Set the digital peak to −18 dBFS or lower for automatic calibration.";
+            return;
+        }
+        if (grid == null || grid.Target != target || grid.Db != (int)Db.Value || grid.Count == CalibrationGrid.Total)
+            grid = new CalibrationGrid(target, (int)Db.Value);
+        bool final = grid.NextVolume == 95;
+        string message = final
+            ? "95% is close to the level where the Sony moved. Continue only if it stayed stable at 90%. Stay beside it and stop at any movement."
+            : $"Run {grid.NextVolume}–90% on {target.Name}, 50–100 Hz at {grid.Db} dBFS? Stay by the desk. The app restores the starting volume when finished.";
+        if (MessageBox.Show(message, "Supervised calibration", MessageBoxButton.YesNo,
+            MessageBoxImage.Warning, MessageBoxResult.No) != MessageBoxResult.Yes) return;
+        if (armed) Begin(grid.Plan(), true);
     }
 
     void Halt(string message)
@@ -371,7 +468,7 @@ public partial class MainWindow : Window
     void Test(object sender, RoutedEventArgs e) => Begin([Tone() with { Preview = true }]);
     void Sequence(object sender, RoutedEventArgs e) => Begin(Queue.Items.Cast<Trial>().ToArray());
 
-    async void Begin(Trial[] trials)
+    async void Begin(Trial[] trials, bool automatic = false)
     {
         if (!armed || stop != null || Target.SelectedItem is not Endpoint target) return;
         if (trials.Length == 0)
@@ -380,53 +477,78 @@ public partial class MainWindow : Window
             return;
         }
         var primary = Primary.SelectedItem as Endpoint;
-        if (trials.Any(t => !t.Baseline && responses.TryGetValue((target.Id, armedVolume!.Value, t.Hz, t.Db), out var list)
+        if (trials.Any(t => !t.Baseline && responses.TryGetValue((target.Id, t.SweepVolume ?? armedVolume!.Value, t.Hz, t.Db), out var list)
             && list.Any(x => x.Response == "Movement / distortion")))
         {
             Halt("This setting caused movement or distortion. Choose a lower volume.");
             return;
         }
-        if (trials.Length > 1 && MessageBox.Show(
+        if (!automatic && trials.Length > 1 && MessageBox.Show(
             $"Run {trials.Length} trials on {target.Name} at Windows {armedVolume}%? Confirm every tone level has been checked and phyphox is recording.",
             "Confirm sequence", MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) != MessageBoxResult.Yes)
             return;
         if (!armed) return;
         using var cancellation = new CancellationTokenSource();
         stop = cancellation;
+        scanning = automatic;
         paused = false;
         reason = "";
         log = new Run(target, primary, Notes.Text);
         Controls();
         int index = 0;
+        Reading? baseline = null;
         try
         {
             using var audio = new Audio(target, primary, cancellation);
+            using var volumeControl = automatic ? new Audio.SweepVolume(audio, armedVolume!.Value) : null;
             foreach (var trial in trials)
             {
                 cancellation.Token.ThrowIfCancellationRequested();
+                if (trial.SweepVolume is int percent)
+                {
+                    if (phone?.Live is not { TimingOk: true }) throw new InvalidOperationException("Phone signal unavailable.");
+                    if (trial.Baseline)
+                    {
+                        volumeControl!.Set(percent);
+                        volume = percent;
+                        DrawMap();
+                    }
+                    Current.Text = $"{grid!.Count}/408 · {percent}% · {trial.Label}";
+                }
                 Observation.Clear();
                 var entry = new Run.Entry(trial);
                 log.Entries.Add(entry);
                 Controls();
-                Current.Text = $"{index + 1}/{trials.Length} · {entry.Id} · {trial.Label} · {trial.Duration} s";
+                if (!automatic) Current.Text = $"{index + 1}/{trials.Length} · {entry.Id} · {trial.Label} · {trial.Duration} s";
                 log.Save();
                 try
                 {
                     long started = 0;
                     await Task.Run(() => audio.Play(trial, format => entry.Format = format,
                         levels: (windows, app) => { entry.WindowsVolume = windows; entry.AppVolume = app; },
-                        expectedVolume: armedVolume, startedAt: tick => started = tick));
+                        expectedVolume: trial.SweepVolume ?? armedVolume, startedAt: tick => started = tick));
                     cancellation.Token.ThrowIfCancellationRequested();
                     if (phone != null)
                     {
                         entry.PhoneStartSeconds = phone.TimeAt(started);
                         if (entry.PhoneStartSeconds is double time)
+                        {
+                            entry.SensorFile = $"{entry.Id}.csv";
+                            phone.SaveSamples(Path.Combine(log.Folder, entry.SensorFile), time, trial.Duration);
                             entry.Acceleration = phone.TrialReading(trial, time);
+                        }
                         if (entry.Acceleration == null)
                             throw new InvalidOperationException("Incomplete phone data. Check phyphox and repeat the trial.");
+                        if (automatic)
+                        {
+                            if (!entry.Acceleration.TimingOk) throw new InvalidOperationException("Irregular phone samples. Resume after checking the phone.");
+                            if (trial.Baseline) baseline = entry.Acceleration;
+                            else grid!.Add(log, entry, baseline!);
+                            UpdateGrid();
+                        }
                         if (!trial.Baseline)
-                            measurements[(target.Id, armedVolume!.Value, trial.Hz, trial.Db)] = entry.Acceleration;
-                        DrawMap();
+                            measurements[(target.Id, entry.WindowsVolume!.Value, trial.Hz, trial.Db)] = entry.Acceleration;
+                        if (!automatic || frequencies.Contains(trial.Hz)) DrawMap();
                     }
                     entry.Status = "Completed";
                     index++;
@@ -443,7 +565,8 @@ public partial class MainWindow : Window
                     log.Save();
                 }
             }
-            reason = trials[0].Preview ? "Single test finished. Rate the desk response below." : "Completed";
+            reason = automatic && grid!.Count < CalibrationGrid.Total ? "60–90% complete. Review stability before starting 95%." :
+                trials[0].Preview ? "Single test finished. Rate the desk response below." : "Completed";
             if (log.Entries.Last().Acceleration is { } result)
                 reason += $" · {result.Rms:F4} m/s² RMS · {result.Rate:F0} samples/s";
         }
@@ -455,9 +578,16 @@ public partial class MainWindow : Window
         finally
         {
             stop = null;
+            scanning = false;
+            if (automatic)
+            {
+                armed = false;
+                ReadVolume();
+                UpdateGrid();
+            }
             if (trials[0].Preview && log.Entries.LastOrDefault() is { } last)
                 RatingLabel.Text = $"{last.WindowsVolume}% · {last.Trial.Hz} Hz · {last.Trial.Db} dBFS · Rate this test";
-            if (paused && !trials[0].Preview)
+            if (paused && !automatic && !trials[0].Preview)
             {
                 edited = true;
                 Queue.Items.Clear();

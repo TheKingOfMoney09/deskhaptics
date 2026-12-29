@@ -23,6 +23,8 @@ public sealed class Run(Endpoint target, Endpoint? primary, string notes)
         public string? Response { get; set; }
         public double? PhoneStartSeconds { get; set; }
         public Reading? Acceleration { get; set; }
+        public double? AdjustedRms { get; set; }
+        public string? SensorFile { get; set; }
         public string Observation { get; set; } = "";
         public DateTimeOffset StartUtc { get; } = DateTimeOffset.UtcNow;
         public long StartTicks { get; } = Stopwatch.GetTimestamp();

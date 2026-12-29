@@ -25,7 +25,7 @@ try
     double median = intervals[intervals.Length / 2];
     double rate = 1 / median;
     double p95 = intervals[(int)(intervals.Length * 0.95)];
-    bool spectral = rate > 170.000001 && intervals[0] >= median * 0.8 && intervals[^1] <= median * 1.2;
+    bool spectral = rate > 200.000001 && intervals[0] >= median * 0.8 && intervals[^1] <= median * 1.2;
     Console.Error.WriteLine($"{samples.Count} samples, {rate:F2} Hz, interval median {median:F6} s, p95 {p95:F6} s, max {intervals[^1]:F6} s");
     Console.Error.WriteLine(spectral ? "Timing gate passed. Sensor bandwidth still requires verification." :
         "Spectra withheld. Low rate or irregular timing may also bias RMS.");
@@ -46,7 +46,7 @@ try
         bool baseline = trial.GetProperty("Baseline").GetBoolean();
         int hz = trial.GetProperty("Hz").GetInt32();
         int db = trial.GetProperty("Db").GetInt32();
-        if (begin < previousEnd || end <= begin || hz is < 60 or > 85 || db is < -60 or > -6)
+        if (begin < previousEnd || end <= begin || hz is < 50 or > 100 || db is < -60 or > -6)
             throw new InvalidDataException("Overlapping or invalid trial.");
         previousEnd = end;
         if (trial.TryGetProperty("Preview", out var preview) && preview.GetBoolean())
@@ -55,8 +55,9 @@ try
             continue;
         }
         double time = offset + (begin - start) / clock;
-        double center = time + (baseline ? 5 : 2);
-        double radius = baseline ? 3 : 1;
+        bool sweep = trial.TryGetProperty("SweepVolume", out var v) && v.ValueKind == JsonValueKind.Number;
+        double center = time + (baseline ? 5 : sweep ? 1.5 : 2);
+        double radius = baseline ? 3 : sweep ? 0.5 : 1;
         if (time < samples[0].Time || center + radius > samples[^1].Time || (end - begin) / clock < radius * 2)
         {
             Console.Error.WriteLine($"Skipping incomplete window {id}");

@@ -86,7 +86,7 @@
                     <StackPanel>
                         <TextBlock Text="Frequency" FontWeight="SemiBold"/>
                         <TextBlock x:Name="HzLabel" FontSize="23" Text="{Binding Value, ElementName=Hz, StringFormat={}{0:0} Hz}"/>
-                        <Slider x:Name="Hz" Minimum="60" Maximum="85" Value="65" IsSnapToTickEnabled="True"/>
+                        <Slider x:Name="Hz" Minimum="50" Maximum="100" Value="65" IsSnapToTickEnabled="True"/>
                     </StackPanel>
                     <StackPanel Grid.Column="2">
                         <TextBlock Text="Digital peak · max −6 dBFS" FontWeight="SemiBold"/>
@@ -94,6 +94,31 @@
                         <Slider x:Name="Db" Minimum="-60" IsSnapToTickEnabled="True"/>
                     </StackPanel>
                 </Grid>
+                <Border Background="White" Padding="12" Margin="0,0,0,12">
+                    <StackPanel>
+                        <DockPanel>
+                            <Button DockPanel.Dock="Right" x:Name="AutoSweep" Content="Auto sweep" Click="StartGrid" IsEnabled="False" Background="#006D62" Foreground="White"/>
+                            <Button DockPanel.Dock="Right" x:Name="ResultsButton" Content="Results CSV" Click="OpenResults" IsEnabled="False"/>
+                            <TextBlock Text="50–100 Hz · 1 Hz steps   /   60–95% · 5% steps" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                        </DockPanel>
+                        <ProgressBar x:Name="GridProgress" Maximum="408" Height="6" Margin="0,10,0,6" Foreground="#007F74"/>
+                        <TextBlock x:Name="GridStatus" Text="408 points · 29 min · 95% requires a separate start"/>
+                        <TextBlock x:Name="BestPoint" Foreground="#006D62" FontWeight="SemiBold"/>
+                        <Grid x:Name="Heatmap" Margin="0,10,0,0" Visibility="Collapsed">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="50"/>
+                                <ColumnDefinition/>
+                            </Grid.ColumnDefinitions>
+                            <UniformGrid x:Name="HeatRows" Columns="1" Rows="8"/>
+                            <UniformGrid x:Name="HeatCells" Grid.Column="1" Columns="51" Rows="8"/>
+                        </Grid>
+                        <DockPanel x:Name="HeatAxis" Visibility="Collapsed" Margin="50,4,0,0">
+                            <TextBlock DockPanel.Dock="Right" Text="100 Hz"/>
+                            <TextBlock DockPanel.Dock="Left" Text="50 Hz"/>
+                            <TextBlock TextAlignment="Center" Text="Darker = stronger response above baseline · hover for m/s²"/>
+                        </DockPanel>
+                    </StackPanel>
+                </Border>
                 <DockPanel Margin="0,0,0,10">
                     <Button DockPanel.Dock="Right" x:Name="SwitchView" Content="Sequence editor" Click="ToggleView"/>
                     <TextBlock x:Name="VolumeLabel" VerticalAlignment="Center" FontWeight="SemiBold"/>

@@ -80,6 +80,51 @@ public sealed class Audio : IMMNotificationClient, IDisposable
 
     static int Percent(float scalar) => (int)Math.Round(scalar * 100);
 
+    public sealed class SweepVolume : IDisposable
+    {
+        readonly MMDevice device;
+        readonly float original;
+        float current;
+        bool changed;
+
+        public SweepVolume(Audio owner, int expected)
+        {
+            device = owner.Open(owner.target);
+            original = current = device.AudioEndpointVolume.MasterVolumeLevelScalar;
+            if (Percent(original) != expected || device.AudioEndpointVolume.Mute)
+            {
+                device.Dispose();
+                throw new InvalidOperationException("Check the Sony volume and rearm.");
+            }
+        }
+
+        public void Set(int percent)
+        {
+            if (percent is < 60 or > 95 || percent % 5 != 0)
+                throw new ArgumentOutOfRangeException(nameof(percent));
+            var volume = device.AudioEndpointVolume;
+            if (device.State != DeviceState.Active || volume.Mute || volume.MasterVolumeLevelScalar != current)
+                throw new InvalidOperationException("Speaker or volume changed. Sweep stopped.");
+            if (Percent(current) == percent) return;
+            current = percent / 100f;
+            changed = true;
+            volume.MasterVolumeLevelScalar = current;
+            current = volume.MasterVolumeLevelScalar;
+            if (Percent(current) != percent)
+                throw new InvalidOperationException($"Sony could not set {percent}% exactly.");
+        }
+
+        public void Dispose()
+        {
+            using (device)
+            {
+                if (changed && device.State == DeviceState.Active &&
+                    device.AudioEndpointVolume.MasterVolumeLevelScalar == current)
+                    device.AudioEndpointVolume.MasterVolumeLevelScalar = original;
+            }
+        }
+    }
+
     public void Play(Trial? trial, Action<string> format, Action<string>? progress = null,
         Action<int, int>? levels = null, int? expectedVolume = null, Action<long>? startedAt = null)
     {

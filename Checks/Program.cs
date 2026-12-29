@@ -78,7 +78,7 @@ foreach (int channels in new[] { 1, 2, 6 })
 var silence = new Signal(new Trial(60, -36, true), 48000, 1);
 var baseline = new float[480000];
 Check(silence.Fill(baseline) == baseline.Length && baseline.All(x => x == 0), "Baseline");
-foreach (var invalid in new[] { new Trial(59, -36), new Trial(86, -36), new Trial(60, -5), new Trial(60, -61) })
+foreach (var invalid in new[] { new Trial(49, -36), new Trial(101, -36), new Trial(60, -5), new Trial(60, -61) })
 {
     try { invalid.Validate(); throw new Exception("Invalid settings accepted"); }
     catch (ArgumentOutOfRangeException) { }
@@ -162,3 +162,25 @@ Check(sensor.TrialReading(new Trial(65, -18), 3) == null, "Incomplete phone data
 sensor.Accept(JsonSerializer.SerializeToElement(new { status = new { session = "test", measuring = false } }), Stopwatch.GetTimestamp());
 Check(!sensor.Ready && sensor.Live == null, "Phone paused");
 Console.WriteLine("Phone checks passed.");
+var grid = new CalibrationGrid(target, -18);
+var firstPass = grid.Plan();
+Check(firstPass.Length == 7 * 52, "Seven rows plus baselines");
+foreach (var trial in firstPass)
+{
+    trial.Validate();
+    if (trial.Baseline) continue;
+    Check(trial.Duration == 4 && trial.SweepVolume is >= 60 and <= 90, "Sweep limits");
+    grid.Results.Add((trial.SweepVolume!.Value, trial.Hz), 0);
+}
+Check(grid.Count == 357, "Unique first pass points");
+grid.Results.Remove((90, 100));
+Check(grid.Plan().Length == 2 && grid.Plan()[1].Hz == 100, "Resume remaining point with new baseline");
+grid.Results.Add((90, 100), 0);
+var lastPass = grid.Plan();
+Check(lastPass.Length == 52 && lastPass.All(t => t.SweepVolume == 95), "Isolated last row");
+foreach (var trial in lastPass.Skip(1))
+    grid.Results.Add((95, trial.Hz), 0);
+Check(grid.Count == 408 && grid.Plan().Length == 0, "Complete grid");
+grid.Results[(75, 78)] = 0.25;
+Check(grid.Best().Contains("78 Hz at 75%"), "Best combination");
+Console.WriteLine("Grid checks passed.");

@@ -29,7 +29,7 @@ public record Reading(double Rms, double Peak, double Rate, int Count, bool Timi
         var intervals = window.Zip(window.Skip(1), (a, b) => b.Time - a.Time).Order().ToArray();
         double median = intervals[intervals.Length / 2];
         if (median <= 0 || intervals[0] <= 0) return null;
-        bool timingOk = median < 1 / 170.0 && intervals[0] >= 0.8 * median && intervals[^1] <= 1.2 * median;
+        bool timingOk = median < 1 / 200.0 && intervals[0] >= 0.8 * median && intervals[^1] <= 1.2 * median;
         return new(Math.Sqrt(sum / window.Length), Math.Sqrt(peak), 1 / median, window.Length, timingOk);
     }
 }
@@ -130,7 +130,15 @@ public sealed class Phyphox : IDisposable
     public Reading? TrialReading(Trial trial, double start)
     {
         double from = trial.Baseline ? 2 : trial.Preview ? 0.7 : 1;
-        double until = trial.Baseline ? 8 : trial.Preview ? 1.3 : 3;
+        double until = trial.Baseline ? 8 : trial.Preview ? 1.3 : trial.SweepVolume != null ? 2 : 3;
         return Reading.Measure(samples, start + from, start + until);
+    }
+
+    public void SaveSamples(string path, double start, double duration)
+    {
+        var points = samples.Where(s => s.Time >= start && s.Time < start + duration);
+        File.WriteAllLines(path, points.Select(s =>
+            FormattableString.Invariant($"{s.Time:R},{s.X:R},{s.Y:R},{s.Z:R}"))
+            .Prepend("Time (s),Acceleration x (m/s^2),Acceleration y (m/s^2),Acceleration z (m/s^2)"));
     }
 }
